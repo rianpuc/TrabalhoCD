@@ -1,0 +1,15 @@
+{
+  "name": "uno-distribuido",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Uno multiplayer online como sistema distribuído — Computação Distribuída PUC Minas",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/game-engine/test",
+    "up": "docker compose up --build",
+    "down": "docker compose down"
+  },
+  "license": "MIT"
+}

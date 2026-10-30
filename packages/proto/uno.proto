@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package uno;
+
+// Serviço gRPC exposto por cada NÓ (servidor). Usado para comunicação
+// servidor <-> servidor. O browser NÃO fala gRPC (usa WebSocket).
+//
+// RASCUNHO do contrato — congelar no Dia 1 (ver docs/05-plano-de-trabalho.md).
+service UnoNode {
+  // ---- Jogo ----
+  // Réplica encaminha uma ação de jogador ao líder.
+  rpc ForwardAction (ActionRequest) returns (Ack);
+  // Líder replica o novo estado para as réplicas (primário-backup).
+  rpc ReplicateState (GameState) returns (Ack);
+
+  // ---- Eleição de líder (Bully) ----
+  rpc Election (ElectionMsg) returns (Ack);        // "estou me candidatando"
+  rpc Coordinator (CoordinatorMsg) returns (Ack);  // "eu sou o novo líder"
+
+  // ---- Detecção de falha ----
+  rpc Heartbeat (HeartbeatMsg) returns (Ack);      // "estou vivo"
+}
+
+enum ActionType {
+  PLAY_CARD = 0;
+  DRAW_CARD = 1;
+  SAY_UNO = 2;
+  JOIN = 3;
+}
+
+enum Color {
+  RED = 0;
+  YELLOW = 1;
+  GREEN = 2;
+  BLUE = 3;
+  WILD = 4; // coringa (sem cor até ser escolhida)
+}
+
+message Card {
+  Color color = 1;
+  // value: "0".."9", "SKIP", "REVERSE", "DRAW_TWO", "WILD", "WILD_DRAW_FOUR"
+  string value = 2;
+}
+
+message ActionRequest {
+  string match_id = 1;
+  string player_id = 2;
+  ActionType type = 3;
+  Card card = 4;            // usado em PLAY_CARD
+  Color chosen_color = 5;   // usado ao jogar coringa
+  uint64 lamport = 6;       // relógio lógico do remetente
+}
+
+message PlayerView {
+  string player_id = 1;
+  uint32 card_count = 2; // nº de cartas na mão (público)
+}
+
+message GameState {
+  string match_id = 1;
+  Card discard_top = 2;         // topo da pilha de descarte
+  Color active_color = 3;       // cor ativa (relevante após coringa)
+  repeated PlayerView players = 4;
+  string current_turn = 5;      // player_id de quem joga agora
+  bool clockwise = 6;           // sentido de rotação
+  uint32 draw_pile_size = 7;    // nº de cartas no monte
+  string winner = 8;            // vazio enquanto não há vencedor
+  uint64 lamport = 9;           // relógio lógico do estado
+  string leader_id = 10;        // nó líder atual
+}
+
+message ElectionMsg    { uint32 node_id = 1; }
+message CoordinatorMsg { uint32 node_id = 1; }
+message HeartbeatMsg   { uint32 node_id = 1; bool is_leader = 2; uint64 lamport = 3; }
+
+message Ack { bool ok = 1; string message = 2; }

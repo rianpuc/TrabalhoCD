@@ -1,0 +1,50 @@
+# Orquestração — frente P4. Sobe 3 nós + o front.
+# Uso: docker compose up --build   (ou: npm run up)
+
+services:
+  node1:
+    build:
+      context: .
+      dockerfile: packages/node-server/Dockerfile
+    environment:
+      NODE_ID: 1
+      GRPC_PORT: 50051
+      WS_PORT: 8080
+      PEERS: "node2:50051,node3:50051"
+    ports:
+      - "8080:8080"   # WebSocket p/ browser
+
+  node2:
+    build:
+      context: .
+      dockerfile: packages/node-server/Dockerfile
+    environment:
+      NODE_ID: 2
+      GRPC_PORT: 50051
+      WS_PORT: 8080
+      PEERS: "node1:50051,node3:50051"
+    ports:
+      - "8081:8080"
+
+  node3:
+    build:
+      context: .
+      dockerfile: packages/node-server/Dockerfile
+    environment:
+      NODE_ID: 3
+      GRPC_PORT: 50051
+      WS_PORT: 8080
+      PEERS: "node1:50051,node2:50051"
+    ports:
+      - "8082:8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: packages/web-client/Dockerfile
+    environment:
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - node1

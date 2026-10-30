@@ -1,0 +1,22 @@
+# deps
+node_modules/
+
+# logs
+*.log
+npm-debug.log*
+
+# env
+.env
+.env.*
+
+# build / coverage
+dist/
+coverage/
+
+# editor
+.vscode/
+.idea/
+.DS_Store
+
+# enunciado (não versionar o PDF)
+*.pdf

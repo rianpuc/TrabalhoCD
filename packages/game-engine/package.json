@@ -1,0 +1,10 @@
+{
+  "name": "@uno/game-engine",
+  "version": "0.1.0",
+  "description": "Motor de regras do Uno (puro, sem rede) — frente P1",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test"
+  }
+}

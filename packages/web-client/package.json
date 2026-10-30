@@ -1,0 +1,9 @@
+{
+  "name": "@uno/web-client",
+  "version": "0.1.0",
+  "description": "Front web de visualização do jogo — frente P2",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

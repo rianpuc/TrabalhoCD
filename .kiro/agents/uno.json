@@ -1,0 +1,20 @@
+{
+  "name": "uno",
+  "description": "Agente do projeto Uno Distribuído — faz onboarding por pessoa e foca na frente de cada integrante",
+  "tools": ["read", "write", "shell", "grep", "glob", "code"],
+  "allowedTools": ["read", "grep", "glob", "code"],
+  "resources": [
+    "file://AGENTS.md",
+    "file://README.md",
+    "file://CONTRIBUTING.md",
+    "file://docs/**/*.md",
+    "file://packages/proto/uno.proto",
+    "skill://.kiro/skills/**/SKILL.md"
+  ],
+  "hooks": {
+    "agentSpawn": [
+      { "command": "echo '>> Bem-vindo ao Uno Distribuido. Pergunte ao usuario: \\\"Quem e voce? (Rian / Gustavo / Tusca / Grilo)\\\" antes de iniciar qualquer trabalho. Depois, assuma a frente dele conforme docs/07-onboarding-kiro.md.'" }
+    ]
+  },
+  "welcomeMessage": "Projeto Uno Distribuído. Rode /onboarding (ou diga seu nome) para eu assumir a sua frente."
+}

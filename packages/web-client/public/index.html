@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <title>Uno Distribuído</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; background:#1b1b1f; color:#eee; }
+    #log { white-space: pre-wrap; background:#111; padding:1rem; border-radius:8px; }
+    .hand { display:flex; gap:.5rem; margin-top:1rem; flex-wrap:wrap; }
+    .card { padding:1rem; border-radius:8px; min-width:40px; text-align:center; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <h1>Uno Distribuído</h1>
+  <p>Front de visualização — frente P2. Conecta via WebSocket ao nó.</p>
+  <label>Nó (WS): <input id="url" value="ws://localhost:8080" size="24" /></label>
+  <button id="connect">Conectar</button>
+  <div class="hand" id="hand"></div>
+  <h3>Eventos</h3>
+  <div id="log">aguardando conexão…</div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
