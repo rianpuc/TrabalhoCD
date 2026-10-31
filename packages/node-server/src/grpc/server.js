@@ -1,19 +1,122 @@
-// Servidor gRPC entre nós — frente P2.
+// Servidor gRPC entre nós — frente B (Transporte).
 // Carrega o contrato de packages/proto/uno.proto e implementa o serviço UnoNode.
+// Também cria clientes para os peers (ForwardAction/ReplicateState/Election/...).
+//
+// O transporte é "burro": ele NÃO conhece as regras do jogo, da eleição ou da
+// replicação. Em vez disso, recebe `handlers` (injetados pelo index.js) e os
+// invoca quando uma RPC chega. Toda mensagem é carimbada/observada com Lamport.
 
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+import grpc from '@grpc/grpc-js';
+import { loadProto } from './proto.js';
+import { stampOutgoing, observeIncoming } from '../coordination/lamport.js';
 
-const PROTO_PATH = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../../proto/uno.proto',
-);
+/**
+ * Sobe o servidor gRPC deste nó e conecta clientes aos peers.
+ *
+ * @param {object} config  { nodeId, grpcPort, peers: string[] }
+ * @param {import('../coordination/lamport.js').LamportClock} clock
+ * @param {object} handlers callbacks de aplicação. Todos opcionais:
+ *   - onForwardAction(action) -> Promise<Ack-like> | Ack-like
+ *   - onReplicateState(state) -> void
+ *   - onElection(nodeId)      -> void
+ *   - onCoordinator(nodeId)   -> void
+ *   - onHeartbeat(msg)        -> void
+ * @returns {object} API para falar com os peers.
+ */
+export function startGrpcServer(config, clock, handlers = {}) {
+  const proto = loadProto();
+  const server = new grpc.Server();
 
-export function startGrpcServer(config, clock) {
-  // TODO(P2):
-  //  1. carregar o proto com @grpc/proto-loader
-  //  2. criar grpc.Server e registrar handlers de UnoNode:
-  //     ForwardAction, ReplicateState, Election, Coordinator, Heartbeat
-  //  3. bindAsync em 0.0.0.0:config.grpcPort
-  console.log(`[grpc] (stub) usaria o proto em ${PROTO_PATH} na porta ${config.grpcPort}`);
+  // Envolve um handler de aplicação numa RPC gRPC, cuidando de:
+  //  - observar Lamport da mensagem recebida;
+  //  - responder Ack (carimbado) ou propagar erro.
+  const wrap = (fn) => (call, callback) => {
+    const req = call.request ?? {};
+    observeIncoming(clock, req);
+    Promise.resolve()
+      .then(() => (fn ? fn(req) : { ok: true, message: '' }))
+      .then((result) => {
+        const ack = normalizeAck(result);
+        callback(null, stampOutgoing(clock, ack));
+      })
+      .catch((err) => {
+        callback(null, stampOutgoing(clock, { ok: false, message: String(err?.message ?? err) }));
+      });
+  };
+
+  server.addService(proto.UnoNode.service, {
+    ForwardAction: wrap((req) => handlers.onForwardAction?.(req)),
+    ReplicateState: wrap((req) => { handlers.onReplicateState?.(req); return { ok: true }; }),
+    Election: wrap((req) => { handlers.onElection?.(req.nodeId); return { ok: true }; }),
+    Coordinator: wrap((req) => { handlers.onCoordinator?.(req.nodeId); return { ok: true }; }),
+    Heartbeat: wrap((req) => { handlers.onHeartbeat?.(req); return { ok: true }; }),
+  });
+
+  const addr = `0.0.0.0:${config.grpcPort}`;
+  server.bindAsync(addr, grpc.ServerCredentials.createInsecure(), (err, port) => {
+    if (err) {
+      console.error(`[grpc nó ${config.nodeId}] falha ao bindar ${addr}:`, err.message);
+      return;
+    }
+    console.log(`[grpc nó ${config.nodeId}] escutando em ${addr} (porta ${port})`);
+  });
+
+  // ---- Clientes para os peers -------------------------------------------
+  // peers: ["node2:50051", "node3:50051", ...] -> um stub UnoNode por peer.
+  const peers = (config.peers ?? []).map((target) => ({
+    target,
+    client: new proto.UnoNode(target, grpc.credentials.createInsecure()),
+  }));
+
+  // Promisifica uma chamada unária, carimbando Lamport na saída e observando na volta.
+  const callPeer = (peer, method, message) =>
+    new Promise((resolve, reject) => {
+      const payload = stampOutgoing(clock, message ?? {});
+      peer.client[method](payload, (err, ack) => {
+        if (err) return reject(err);
+        observeIncoming(clock, ack ?? {});
+        resolve(ack);
+      });
+    });
+
+  // Dispara `method` para TODOS os peers; erros individuais não derrubam os demais.
+  const broadcast = (method, message) =>
+    Promise.allSettled(peers.map((p) => callPeer(p, method, message)));
+
+  return {
+    server,
+    peers,
+    /** Encaminha uma ação de jogador a um alvo específico (ex.: o líder). */
+    forwardAction: (target, action) => callPeerByTarget(target, 'ForwardAction', action),
+    /** Replica o GameState para todas as réplicas. */
+    replicateState: (state) => broadcast('ReplicateState', state),
+    /** Anuncia candidatura (Bully) a um peer de id maior. */
+    sendElection: (target, msg) => callPeerByTarget(target, 'Election', msg),
+    /** Anuncia-se como coordenador a todos os peers. */
+    announceCoordinator: (msg) => broadcast('Coordinator', msg),
+    /** Envia heartbeat a um peer (ou a todos, se target omitido). */
+    sendHeartbeat: (msg, target) =>
+      target ? callPeerByTarget(target, 'Heartbeat', msg) : broadcast('Heartbeat', msg),
+    /** Fecha o servidor e os clientes (shutdown gracioso). */
+    close: () =>
+      new Promise((resolve) => {
+        for (const p of peers) p.client.close?.();
+        server.tryShutdown(() => resolve());
+      }),
+  };
+
+  function callPeerByTarget(target, method, message) {
+    const peer = peers.find((p) => p.target === target);
+    if (!peer) return Promise.reject(new Error(`peer desconhecido: ${target}`));
+    return callPeer(peer, method, message);
+  }
+}
+
+/** Garante que o retorno de um handler vira um Ack válido. */
+function normalizeAck(result) {
+  if (result == null) return { ok: true, message: '' };
+  if (typeof result === 'object' && 'ok' in result) {
+    return { ok: Boolean(result.ok), message: result.message ?? '' };
+  }
+  return { ok: true, message: '' };
 }
