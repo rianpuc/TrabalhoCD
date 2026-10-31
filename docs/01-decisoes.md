@@ -82,3 +82,33 @@ O transporte (Frente B) expõe os ganchos `isLeader()` e `leaderTarget()` em
 encaminhamento ao líder) sem depender da eleição estar pronta.
 **Consequência:** temporário; não tolera queda do líder até a Frente C/D assumir o papel.
 Detalhes de implementação em [`08-implementacao-frente-b.md`](08-implementacao-frente-b.md).
+
+
+## D11 — Implementação da coordenação (Frente C)
+**Decisão:**
+- Os três algoritmos da frente são **manuais**, em `node-server/src/coordination/`:
+  Lamport (`lamport.js`), eleição Bully (`election.js`) e exclusão mútua (`mutex.js`).
+- **Lógica pura com transporte injetado por callback** (`sendElection`, `sendCoordinator`,
+  `sendRequest`, `sendReply`): a coordenação não abre socket nem conhece gRPC; o
+  orquestrador liga os callbacks aos stubs.
+- **Lamport** ganhou os helpers `stampOutgoing`/`observeIncoming` (além de `get()`), para o
+  transporte carimbar/observar o relógio em **toda** mensagem sem conhecer a regra.
+  `compareEvents` define a ordem total (desempate por `nodeId`).
+- **Bully**: vence o maior id vivo; reentrante; re-eleição por timeout se o "maior" some
+  após responder; timeouts e relógio `now` injetáveis (testes). Nó inalcançável conta como
+  "não respondeu".
+- **Exclusão mútua**: `LeaderSerializer` (fila única ordenada por Lamport no líder) é a
+  estratégia principal; `RicartAgrawala` (permissões REQUEST/REPLY, estados
+  RELEASED/WANTED/HELD) foi implementado como esticada para pontuar. Ambos baseados em Lamport.
+
+**Motivo:** manter a Frente C desacoplada das frentes B e D (trabalho em paralelo e testes
+sem rede/Docker). Os helpers de Lamport evitam espalhar a regra pela camada de transporte.
+As duas estratégias de exclusão mútua atendem o item 4 (começar simples e esticar).
+
+**Consequência:** o cabeamento dos módulos no `index.js` (frente B) e a descoberta de líder
+no boot (frente D, D9) consomem estas classes por callbacks — a Frente C não toca `index.js`,
+`grpc/`, `ws/`, `resilience/` nem o `uno.proto`.
+
+**Correção registrada:** o início do dreno do `LeaderSerializer` é adiado por microtask
+(`queueMicrotask`) para que mutações enfileiradas no mesmo tick sejam ordenadas por Lamport
+antes de executar (sem isso, a primeira a chegar furava a fila). Bug pego por teste.
