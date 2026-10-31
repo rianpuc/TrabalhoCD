@@ -6,17 +6,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
     body { font-family: system-ui, sans-serif; margin: 2rem; background:#1b1b1f; color:#eee; }
-    #log { white-space: pre-wrap; background:#111; padding:1rem; border-radius:8px; }
+    #log { white-space: pre-wrap; background:#111; padding:1rem; border-radius:8px; max-height:180px; overflow:auto; }
+    .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.5rem 0; }
     .hand { display:flex; gap:.5rem; margin-top:1rem; flex-wrap:wrap; }
-    .card { padding:1rem; border-radius:8px; min-width:40px; text-align:center; cursor:pointer; }
+    .card { padding:1rem .8rem; border-radius:8px; min-width:44px; text-align:center; cursor:pointer;
+            font-weight:700; border:2px solid #0006; user-select:none; }
+    .card:hover { outline:2px solid #fff6; }
+    .RED { background:#d33; color:#fff; } .YELLOW { background:#dc0; color:#222; }
+    .GREEN { background:#2a2; color:#fff; } .BLUE { background:#36c; color:#fff; }
+    .WILD { background:#222; color:#fff; background-image:linear-gradient(135deg,#d33 25%,#dc0 25% 50%,#2a2 50% 75%,#36c 75%); }
+    .panel { background:#26262c; padding:1rem; border-radius:8px; margin:.5rem 0; }
+    .turn-me { color:#6f6; font-weight:700; }
+    button { padding:.4rem .8rem; border-radius:6px; border:0; background:#4a4a55; color:#eee; cursor:pointer; }
+    button:hover { background:#5a5a66; }
+    input { padding:.35rem; border-radius:6px; border:1px solid #555; background:#111; color:#eee; }
   </style>
 </head>
 <body>
   <h1>Uno Distribuído</h1>
-  <p>Front de visualização — frente P2. Conecta via WebSocket ao nó.</p>
-  <label>Nó (WS): <input id="url" value="ws://localhost:8080" size="24" /></label>
-  <button id="connect">Conectar</button>
+
+  <div class="row">
+    <label>Seu nome: <input id="player" value="jogador1" size="12" /></label>
+    <label>Nó (WS): <input id="url" value="ws://localhost:8080" size="22" /></label>
+    <button id="connect">Conectar / Entrar</button>
+  </div>
+
+  <div class="panel" id="table">Conecte-se para entrar na partida.</div>
+
+  <h3>Sua mão</h3>
   <div class="hand" id="hand"></div>
+  <div class="row">
+    <button id="draw">Comprar</button>
+    <button id="uno">Gritar UNO!</button>
+  </div>
+
   <h3>Eventos</h3>
   <div id="log">aguardando conexão…</div>
 

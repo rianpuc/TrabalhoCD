@@ -1,19 +1,102 @@
-// Cliente web — frente P2.
-// TODO(P2): renderizar GameState recebido e enviar ações (PlayCard/DrawCard/SayUno).
+// Cliente web — frente B (Transporte & Front).
+// Renderiza o GameState recebido via WebSocket e envia ações
+// (PlayCard/DrawCard/SayUno). Cliente "burro": toda a lógica está no backend.
 
-const logEl = document.getElementById('log');
-const log = (m) => { logEl.textContent += '\n' + m; };
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+const log = (m) => {
+  logEl.textContent += '\n' + m;
+  logEl.scrollTop = logEl.scrollHeight;
+};
 
-document.getElementById('connect').addEventListener('click', () => {
-  const url = document.getElementById('url').value;
-  log('conectando a ' + url + ' …');
+let ws = null;
+let me = null;          // playerId deste cliente
+let myTurn = false;     // é a minha vez?
+
+$('connect').addEventListener('click', connect);
+$('draw').addEventListener('click', () => send({ type: 'DrawCard' }));
+$('uno').addEventListener('click', () => send({ type: 'SayUno' }));
+
+function connect() {
+  const url = $('url').value;
+  me = $('player').value.trim() || 'jogador';
+  log(`conectando a ${url} como "${me}"…`);
   try {
-    const ws = new WebSocket(url);
-    ws.onopen = () => { log('conectado'); ws.send(JSON.stringify({ type: 'JoinMatch' })); };
-    ws.onmessage = (ev) => log('<< ' + ev.data);
-    ws.onclose = () => log('conexão fechada');
-    ws.onerror = () => log('erro de conexão (o backend WS ainda é um stub — TODO P2)');
+    ws = new WebSocket(url);
   } catch (e) {
-    log('falha: ' + e.message);
+    return log('falha: ' + e.message);
   }
-});
+  ws.onopen = () => {
+    log('conectado');
+    send({ type: 'JoinMatch', playerId: me });
+  };
+  ws.onmessage = (ev) => onMessage(ev.data);
+  ws.onclose = () => log('conexão fechada');
+  ws.onerror = () => log('erro de conexão');
+}
+
+function send(obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return log('não conectado');
+  ws.send(JSON.stringify(obj));
+}
+
+function onMessage(data) {
+  let msg;
+  try { msg = JSON.parse(data); } catch { return log('<< (não-JSON) ' + data); }
+
+  if (msg.type === 'Error') return log('⚠ ' + msg.message);
+  if (msg.type === 'StateUpdate') return render(msg.state, msg.you ?? me);
+  log('<< ' + data);
+}
+
+function render(state, you) {
+  if (!state) return;
+  myTurn = state.currentTurn === you;
+
+  // Mesa (estado público)
+  const top = state.discardTop;
+  const topStr = top ? `${top.color} ${top.value}` : '—';
+  const players = (state.players ?? [])
+    .map((p) => {
+      const mark = p.playerId === state.currentTurn ? '▶ ' : '';
+      return `${mark}${p.playerId} (${p.cardCount})`;
+    })
+    .join(' · ');
+
+  const winner = state.winner
+    ? `<div class="turn-me">🏆 Vencedor: ${state.winner}</div>`
+    : `<div class="${myTurn ? 'turn-me' : ''}">Vez de: ${state.currentTurn}${myTurn ? ' (você!)' : ''}</div>`;
+
+  $('table').innerHTML = `
+    <div>Topo do descarte: <b>${topStr}</b> &nbsp; | &nbsp; Cor ativa: <b>${state.activeColor}</b></div>
+    <div>Sentido: ${state.clockwise ? 'horário ↻' : 'anti-horário ↺'} &nbsp; | &nbsp; Monte: ${state.drawPileSize ?? '?'} cartas</div>
+    <div>Jogadores: ${players}</div>
+    ${winner}
+  `;
+
+  renderHand(state.hand ?? []);
+}
+
+function renderHand(hand) {
+  const el = $('hand');
+  el.innerHTML = '';
+  for (const card of hand) {
+    const div = document.createElement('div');
+    div.className = `card ${card.color}`;
+    div.textContent = card.value;
+    div.title = `${card.color} ${card.value}`;
+    div.addEventListener('click', () => playCard(card));
+    el.appendChild(div);
+  }
+}
+
+function playCard(card) {
+  if (!myTurn) return log('não é a sua vez');
+  let chosenColor;
+  if (card.color === 'WILD') {
+    chosenColor = (prompt('Escolha a cor (RED/YELLOW/GREEN/BLUE):', 'RED') || 'RED')
+      .trim()
+      .toUpperCase();
+  }
+  send({ type: 'PlayCard', card, chosenColor });
+}
