@@ -72,3 +72,13 @@ descoberta de líder no boot, um nó de id alto que volta após falha venceria a
 vazio e apagaria a partida. Os jogadores conectados a réplicas também precisam ver a própria mão.
 
 **Limitação conhecida:** partição de rede pode gerar dois líderes (sem quórum) — fora do escopo.
+
+## D10 — Líder fixo provisório no transporte (até a eleição existir)
+**Decisão:** enquanto a eleição de líder (Frente C) não estiver integrada, o líder é
+definido de forma **estática** pela variável de ambiente `LEADER_ID` (default: `node1`).
+O transporte (Frente B) expõe os ganchos `isLeader()` e `leaderTarget()` em
+`node-server/src/index.js`, que a eleição dinâmica deve substituir depois.
+**Motivo:** desacoplar as frentes — o jogo já roda ponta a ponta (gRPC + WebSocket +
+encaminhamento ao líder) sem depender da eleição estar pronta.
+**Consequência:** temporário; não tolera queda do líder até a Frente C/D assumir o papel.
+Detalhes de implementação em [`08-implementacao-frente-b.md`](08-implementacao-frente-b.md).
