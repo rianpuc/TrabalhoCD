@@ -67,6 +67,10 @@ message GameState {
   string winner = 8;            // vazio enquanto não há vencedor
   uint64 lamport = 9;           // relógio lógico do estado
   string leader_id = 10;        // nó líder atual
+  // Estado COMPLETO do motor (mãos, monte, roster) serializado em JSON.
+  // Só trafega entre nós (ReplicateState) para a réplica promovida poder
+  // continuar a partida no ponto exato. Nunca é enviado ao browser.
+  string engine_state = 11;
 }
 
 message ElectionMsg    { uint32 node_id = 1; }
