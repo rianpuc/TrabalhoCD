@@ -13,13 +13,28 @@ let ws = null;
 let me = null;          // playerId deste cliente
 let myTurn = false;     // é a minha vez?
 
+// Failover: se o nó cair, tenta os outros (o líder novo já tem o estado
+// replicado; JoinMatch com o mesmo nome reconecta o jogador à partida).
+const FALLBACK_NODES = ['ws://localhost:8080', 'ws://localhost:8081', 'ws://localhost:8082'];
+let nodes = [];
+let nodeIdx = 0;
+let wantConnected = false;
+
 $('connect').addEventListener('click', connect);
 $('draw').addEventListener('click', () => send({ type: 'DrawCard' }));
 $('uno').addEventListener('click', () => send({ type: 'SayUno' }));
 
 function connect() {
-  const url = $('url').value;
+  const url = $('url').value.trim();
   me = $('player').value.trim() || 'jogador';
+  nodes = [url, ...FALLBACK_NODES.filter((u) => u !== url)];
+  nodeIdx = 0;
+  wantConnected = true;
+  if (ws) { ws.onclose = null; ws.close(); }
+  open(nodes[nodeIdx]);
+}
+
+function open(url) {
   log(`conectando a ${url} como "${me}"…`);
   try {
     ws = new WebSocket(url);
@@ -27,12 +42,17 @@ function connect() {
     return log('falha: ' + e.message);
   }
   ws.onopen = () => {
-    log('conectado');
+    log(`conectado a ${url}`);
     send({ type: 'JoinMatch', playerId: me });
   };
   ws.onmessage = (ev) => onMessage(ev.data);
-  ws.onclose = () => log('conexão fechada');
-  ws.onerror = () => log('erro de conexão');
+  ws.onerror = () => {};
+  ws.onclose = () => {
+    if (!wantConnected) return log('conexão fechada');
+    nodeIdx = (nodeIdx + 1) % nodes.length;
+    log(`conexão com ${url} perdida; tentando ${nodes[nodeIdx]} em 1s…`);
+    setTimeout(() => open(nodes[nodeIdx]), 1000);
+  };
 }
 
 function send(obj) {
@@ -45,6 +65,7 @@ function onMessage(data) {
   try { msg = JSON.parse(data); } catch { return log('<< (não-JSON) ' + data); }
 
   if (msg.type === 'Error') return log('⚠ ' + msg.message);
+  if (msg.type === 'Info') return log('ℹ ' + msg.message);
   if (msg.type === 'StateUpdate') return render(msg.state, msg.you ?? me);
   log('<< ' + data);
 }
