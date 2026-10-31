@@ -10,6 +10,12 @@ import grpc from '@grpc/grpc-js';
 import { loadProto } from './proto.js';
 import { stampOutgoing, observeIncoming } from '../coordination/lamport.js';
 
+const CHANNEL_OPTIONS = {
+  'grpc.initial_reconnect_backoff_ms': 300,
+  'grpc.min_reconnect_backoff_ms': 300,
+  'grpc.max_reconnect_backoff_ms': 1000,
+};
+
 /**
  * Sobe o servidor gRPC deste nó e conecta clientes aos peers.
  *
@@ -46,10 +52,16 @@ export function startGrpcServer(config, clock, handlers = {}) {
 
   server.addService(proto.UnoNode.service, {
     ForwardAction: wrap((req) => handlers.onForwardAction?.(req)),
-    ReplicateState: wrap((req) => { handlers.onReplicateState?.(req); return { ok: true }; }),
-    Election: wrap((req) => { handlers.onElection?.(req.nodeId); return { ok: true }; }),
+    // Handlers podem devolver um Ack (ex.: réplica recusa estado obsoleto;
+    // Bully responde OK só se o receptor for maior). Sem retorno => ok.
+    ReplicateState: wrap((req) => handlers.onReplicateState?.(req)),
+    Election: wrap((req) => {
+      const ok = handlers.onElection?.(req.nodeId);
+      return { ok: ok !== false };
+    }),
     Coordinator: wrap((req) => { handlers.onCoordinator?.(req.nodeId); return { ok: true }; }),
-    Heartbeat: wrap((req) => { handlers.onHeartbeat?.(req); return { ok: true }; }),
+    // O handler pode devolver um Ack (ex.: message = id do líder conhecido).
+    Heartbeat: wrap((req) => handlers.onHeartbeat?.(req)),
   });
 
   const addr = `0.0.0.0:${config.grpcPort}`;
@@ -65,7 +77,9 @@ export function startGrpcServer(config, clock, handlers = {}) {
   // peers: ["node2:50051", "node3:50051", ...] -> um stub UnoNode por peer.
   const peers = (config.peers ?? []).map((target) => ({
     target,
-    client: new proto.UnoNode(target, grpc.credentials.createInsecure()),
+    // Backoff de reconexão curto: um nó que volta após falha precisa ser
+    // alcançável em ~1s (o padrão do grpc-js cresce até 120s).
+    client: new proto.UnoNode(target, grpc.credentials.createInsecure(), CHANNEL_OPTIONS),
   }));
 
   // Promisifica uma chamada unária, carimbando Lamport na saída e observando na volta.
@@ -90,6 +104,10 @@ export function startGrpcServer(config, clock, handlers = {}) {
     forwardAction: (target, action) => callPeerByTarget(target, 'ForwardAction', action),
     /** Replica o GameState para todas as réplicas. */
     replicateState: (state) => broadcast('ReplicateState', state),
+    /** Replica o GameState para uma réplica específica (resposta individual). */
+    replicateStateTo: (target, state) => callPeerByTarget(target, 'ReplicateState', state),
+    /** Anuncia-se como coordenador a um peer específico. */
+    sendCoordinator: (target, msg) => callPeerByTarget(target, 'Coordinator', msg),
     /** Anuncia candidatura (Bully) a um peer de id maior. */
     sendElection: (target, msg) => callPeerByTarget(target, 'Election', msg),
     /** Anuncia-se como coordenador a todos os peers. */
