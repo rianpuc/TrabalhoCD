@@ -55,7 +55,25 @@ para demonstrar tolerância a falhas.
 **Decisão:** subconjunto jogável (ver `04-regras-do-uno.md`), sem variações caseiras.
 **Motivo:** regra demais consome tempo que deveria ir para a parte distribuída.
 
-## D9 — Líder fixo provisório no transporte (até a eleição existir)
+## D9 — Integração da resiliência (Frente D)
+**Decisão:**
+- Eleição **Bully** escolhida (não Anel). O líder não é mais fixo (`LEADER_ID` removido): no boot
+  cada nó escuta heartbeats por ~2 intervalos; se descobrir um líder ativo, entra como réplica dele,
+  senão dispara a eleição.
+- O `GameState` replicado ganhou o campo **`engine_state`** (JSON com mãos, monte e roster). Mudança
+  **aditiva** no `uno.proto`, sem quebrar campos existentes. Nunca vai ao browser.
+- O Ack do `Heartbeat` carrega em `message` o id do líder conhecido.
+- Réplica rejeita `ReplicateState` com Lamport menor que o último aplicado (não regride).
+- Canais gRPC com backoff de reconexão curto (≤1s).
+- Front tenta os outros nós (8080/8081/8082) quando a conexão cai e refaz `JoinMatch`.
+
+**Motivo:** sem o estado completo, a réplica promovida não conseguia continuar a partida; sem a
+descoberta de líder no boot, um nó de id alto que volta após falha venceria a eleição com estado
+vazio e apagaria a partida. Os jogadores conectados a réplicas também precisam ver a própria mão.
+
+**Limitação conhecida:** partição de rede pode gerar dois líderes (sem quórum) — fora do escopo.
+
+## D10 — Líder fixo provisório no transporte (até a eleição existir)
 **Decisão:** enquanto a eleição de líder (Frente C) não estiver integrada, o líder é
 definido de forma **estática** pela variável de ambiente `LEADER_ID` (default: `node1`).
 O transporte (Frente B) expõe os ganchos `isLeader()` e `leaderTarget()` em
