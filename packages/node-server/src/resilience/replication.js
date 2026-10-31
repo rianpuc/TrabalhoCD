@@ -198,6 +198,24 @@ export class StateReplicator {
     this.timeout = timeout;
 
     this._latest = null; // último GameState conhecido (primário ou backup)
+    this._behind = new Set(); // réplicas que não confirmaram o último estado
+  }
+
+  /** A réplica `id` ficou sem o último estado (falhou/estava fora)? */
+  isBehind(id) {
+    return this._behind.has(id);
+  }
+
+  /**
+   * LÍDER: reenvia o último estado a uma réplica que ficou para trás (ex.:
+   * nó que voltou após falha). Chamado quando ela volta a responder heartbeat.
+   * @returns {Promise<boolean>} `true` se a réplica confirmou.
+   */
+  async syncPeer(id) {
+    if (!this._latest) return false;
+    const ok = await this._sendWithTimeout(id, this._latest);
+    if (ok) this._behind.delete(id);
+    return ok;
   }
 
   /** Último estado conhecido (usado pelo novo líder para retomar a partida). */
@@ -220,10 +238,14 @@ export class StateReplicator {
     const targets = this.peerIds.filter((id) => this.isAlive(id));
     const acked = [];
     const failed = [];
+    // Quem está morto fica "para trás" até ser ressincronizado.
+    for (const id of this.peerIds) if (!targets.includes(id)) this._behind.add(id);
     await Promise.all(
       targets.map(async (id) => {
         const ok = await this._sendWithTimeout(id, stamped);
         (ok ? acked : failed).push(id);
+        if (ok) this._behind.delete(id);
+        else this._behind.add(id);
       }),
     );
     return { acked, failed, state: stamped };

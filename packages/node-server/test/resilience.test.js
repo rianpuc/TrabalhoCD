@@ -237,3 +237,31 @@ test('replicação: réplica promovida continua do ponto exato e não regride', 
   assert.equal(state.leaderId, '2');
   assert.deepEqual(sent.map(([id]) => id), [1]);
 });
+
+test('replicação: réplica que falhou fica para trás e é ressincronizada', async () => {
+  let up = false;
+  const got = [];
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1],
+    transport: { sendReplicate: async (id, s) => { if (!up) return false; got.push(s.matchId); return true; } },
+  });
+  await rep.replicate({ matchId: 'm1' });
+  assert.ok(rep.isBehind(1));
+
+  up = true; // nó 1 voltou
+  assert.equal(await rep.syncPeer(1), true);
+  assert.ok(!rep.isBehind(1));
+  assert.deepEqual(got, ['m1']);
+});
+
+test('replicação: peer morto (isAlive=false) é marcado como para trás', async () => {
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1],
+    isAlive: () => false,
+    transport: { sendReplicate: async () => true },
+  });
+  await rep.replicate({ matchId: 'm1' });
+  assert.ok(rep.isBehind(1));
+});
