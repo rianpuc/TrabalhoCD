@@ -1,0 +1,262 @@
+% Relatório da Entrega 1 — preencher os quatro nomes completos e e-mails antes do envio.
+% O exemplo original do template foi preservado em exemplo-template.tex.
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage{graphicx,url}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{microtype}
+\usepackage{array}
+
+% Pequeno ajuste de espaçamento entre parágrafos para manter o artigo em 4 páginas.
+\setlength{\parskip}{3pt plus 1pt minus 1pt}
+
+\sloppy
+
+\title{Uno Distribuído: um Jogo Multiplayer com gRPC,\\
+Relógios de Lamport e Eleição Bully}
+
+% TODO: substituir pelos quatro nomes completos.
+\author{Rian\inst{1}, Gustavo\inst{1}, Tusca\inst{1}, Grilo\inst{1}}
+
+\address{Instituto de Ciências Exatas e Informática\\
+  Pontifícia Universidade Católica de Minas Gerais (PUC Minas)\\
+  Computação Distribuída -- Ciência da Computação -- 2026.2
+  % TODO: substituir pelo conjunto de e-mails institucionais.
+  \email{[inserir os e-mails institucionais dos quatro autores]}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This paper describes a distributed turn-based Uno game we built to exercise
+distributed-systems concepts. Browsers talk to any of three nodes over
+WebSocket, and the nodes talk to each other over gRPC. One node is an elected
+leader that validates and serializes every move; the others are replicas. This
+first delivery covers RPC, Lamport logical clocks, and Bully leader election,
+all written by hand, and we validated them with automated and end-to-end tests.
+\end{abstract}
+
+\begin{resumo}
+Este artigo descreve um jogo de Uno distribuído, por turnos, que construímos
+para exercitar conceitos de sistemas distribuídos. Os navegadores falam com um
+de três nós por WebSocket, e os nós conversam entre si por gRPC. Um dos nós é um
+líder eleito que valida e serializa cada jogada; os outros são réplicas. Esta
+primeira entrega cobre RPC, relógio lógico de Lamport e eleição de líder pelo
+algoritmo Bully, todos escritos à mão, e que validamos com testes automatizados
+e de ponta a ponta.
+\end{resumo}
+
+\section{Introdução}
+
+Escolhemos fazer um jogo de Uno multiplayer online, que se encaixa na categoria
+de jogo online sugerida no enunciado. A graça, para a disciplina, é que uma
+partida tem um estado compartilhado entre todo mundo: a ordem dos jogadores, as
+mãos, o monte, o descarte, a cor ativa, o sentido e de quem é a vez. Se cada
+jogador estivesse num servidor diferente e todos pudessem mexer nesse estado ao
+mesmo tempo, era certo aparecer jogada concorrente, turno divergente e até mais
+de uma versão da mesma partida.
+
+Para evitar isso, distribuímos o serviço em três nós que sobem com Docker
+Compose. Um deles é o líder e é o único que pode mudar o estado; os outros são
+réplicas. O navegador se conecta a qualquer nó, mas quem decide é sempre o
+líder. Nesta primeira entrega atacamos três requisitos: RPC com gRPC, relógio
+lógico de Lamport \cite{lamport1978} e eleição de líder pelo algoritmo Bully
+\cite{garciamolina1982}. Ainda implementamos um controle de concorrência por
+fila no líder e, por cima, uma versão do Ricart--Agrawala \cite{ricart1981} como
+complemento. Os algoritmos de coordenação foram escritos por nós; biblioteca,
+só nos canais gRPC e WebSocket, que é o que o enunciado permite.
+
+\section{Arquitetura e fluxo de execução}
+
+A arquitetura é um primário--backup. A Figura~\ref{fig:arquitetura} mostra os
+canais. O navegador é de propósito um cliente burro: ele só manda ação e desenha
+o estado que recebe, sem rodar nenhuma regra do Uno. Cada servidor aceita
+conexões WebSocket dos jogadores e, entre si, os servidores conversam pelo
+serviço gRPC \texttt{UnoNode}, definido em Protocol Buffers. O líder guarda a
+versão oficial da partida; a réplica repassa as ações que chegam nela para o
+líder e guarda a cópia que recebe de volta.
+
+\begin{figure}[ht]
+  \centering
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{ccccc}
+    Navegador A & & Navegador B & & Navegador C \\
+    $\downarrow$ WebSocket & & $\downarrow$ WebSocket & & $\downarrow$ WebSocket \\
+    \fbox{Nó 1: réplica} & $\longleftrightarrow$ &
+    \fbox{Nó 2: réplica} & $\longleftrightarrow$ &
+    \fbox{Nó 3: líder} \\
+    & \multicolumn{3}{c}{gRPC entre todos os nós} &
+  \end{tabular}
+  \caption{Arquitetura executada com três nós. O maior identificador vivo
+  vence a eleição Bully.}
+  \label{fig:arquitetura}
+\end{figure}
+
+Separamos o código em quatro módulos. O pacote \texttt{game-engine} monta o
+baralho de 108 cartas, embaralha com Fisher--Yates, valida jogadas e aplica os
+efeitos (pular, inverter, comprar duas, coringa). Cada ação devolve um estado
+novo em vez de alterar o atual, o que diminui efeito colateral ao replicar e ao
+testar. A camada \texttt{grpc/} cuida do serviço entre nós; \texttt{ws/} segura
+as conexões com os jogadores; e \texttt{coordination/} tem Lamport, Bully e a
+exclusão mútua. O \texttt{index.js} é o maestro: cria esses componentes e injeta
+as funções de transporte, de modo que os algoritmos não precisam saber que
+existe gRPC embaixo.
+
+O caminho de uma jogada é assim: o navegador manda \texttt{PlayCard} para o nó
+em que está conectado. Se esse nó for réplica, ele monta um \texttt{ActionRequest}
+e chama \texttt{ForwardAction} no líder. No líder, a ação entra na fila única, é
+validada pelo motor e vira um estado novo. Em seguida o líder dispara
+\texttt{ReplicateState} para as réplicas, e cada servidor empurra um
+\texttt{StateUpdate} para os seus navegadores. O que chega ao cliente é o estado
+público mais a mão dele; o campo interno \texttt{engine\_state}, com as mãos de
+todos, o monte e o roster, só circula entre os servidores.
+
+A Tabela~\ref{tab:mensagens} resume o contrato gRPC. O que vai para vários pares
+ao mesmo tempo, como heartbeat e replicação, a gente dispara em paralelo. Só a
+mutação da partida é serializada, porque é ela a seção crítica.
+
+\begin{table}[ht]
+  \centering
+  \caption{Principais chamadas do serviço gRPC \texttt{UnoNode}.}
+  \label{tab:mensagens}
+  \small
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.35cm}|>{\raggedright\arraybackslash}p{3.0cm}|>{\raggedright\arraybackslash}p{6.75cm}|}
+    \hline
+    \textbf{RPC} & \textbf{Direção} & \textbf{Conteúdo e finalidade} \\
+    \hline
+    \texttt{ForwardAction} & réplica $\rightarrow$ líder & jogador, tipo da ação,
+    carta, cor escolhida e Lamport; encaminha uma ação do navegador. \\
+    \hline
+    \texttt{ReplicateState} & líder $\rightarrow$ réplicas & estado público,
+    estado completo do motor, líder e Lamport. \\
+    \hline
+    \texttt{Election} / \texttt{Coordinator} & entre candidatos & identificador
+    do candidato ou do coordenador; executa a eleição Bully. \\
+    \hline
+    \texttt{Heartbeat} & entre todos os nós & identificador, papel de líder e
+    Lamport; indica atividade e auxilia a detecção de falhas. \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\section{Requisitos implementados}
+
+\subsection{RPC com gRPC}
+
+O contrato fica em \texttt{packages/proto/uno.proto}, com as mensagens tipadas e
+cinco procedimentos unários. No servidor usamos \texttt{@grpc/grpc-js} e
+\texttt{@grpc/proto-loader}, que é a parte de comunicação que o enunciado
+libera. Deixamos essa camada bem burra de propósito: quando uma chamada chega,
+ela observa o timestamp (se a mensagem trouxer um) e repassa o conteúdo para um
+\emph{handler}. Com isso, o transporte não sabe nada de regra de jogo nem de
+eleição. Mantemos um cliente gRPC por par; se um deles falha, a falha é tratada
+ali sem derrubar as chamadas aos outros nós.
+
+\subsection{Relógio lógico de Lamport}
+
+Cada nó carrega um inteiro $L$ na mão. Num evento local ou num envio, faz
+$L \leftarrow L+1$; ao receber um timestamp $L_m$, faz
+$L \leftarrow \max(L,L_m)+1$. As funções \texttt{stampOutgoing} e
+\texttt{observeIncoming} concentram essa regra num lugar só. Ação encaminhada,
+estado replicado e heartbeat levam o campo \texttt{lamport}; mensagem que vem do
+navegador não tem timestamp, mas mesmo assim conta como evento local e avança o
+relógio. Na fila do líder, é o Lamport da ação que define a ordem, ligando a
+ordenação lógica ao acesso à seção crítica. Nos logs a gente imprime \texttt{L=},
+então dá para acompanhar o relógio subindo de forma causal durante a demo.
+
+\subsection{Eleição de líder pelo algoritmo Bully}
+
+Cada servidor tem um id numérico e sabe quem são os outros. Ao abrir uma
+eleição, ele manda \texttt{Election} só para quem tem id maior. Se ninguém maior
+responder dentro do limite, ele se declara líder e anuncia \texttt{Coordinator}
+para todos. Se alguém maior responder, ele espera o anúncio chegar; se não
+chegar, recomeça. E quando recebe uma candidatura de um id menor, responde que
+assume e abre a própria eleição. No fim das contas, vence o maior id que estiver
+vivo. A classe \texttt{BullyElection} não abre conexão nenhuma: \texttt{sendElection}
+e \texttt{sendCoordinator} são injetadas pelo orquestrador, o que deixou dá para
+testar o algoritmo sem rede de verdade.
+
+Um detalhe do boot: antes de eleger, os nós esperam dois intervalos de
+heartbeat. Essa janelinha serve para um nó que acabou de reiniciar descobrir que
+já existe um líder, em vez de assumir e apagar a partida com um estado vazio. Com
+os ids 1, 2 e 3, o nó 3 ganha a primeira eleição. Se ele cair, o nó 2 é o
+próximo da fila.
+
+\subsection{Controle de concorrência complementar}
+
+No caminho que roda de verdade usamos o \texttt{LeaderSerializer}: toda ação que
+mexe na partida entra numa fila no único escritor, e nunca duas rodam juntas. A
+fila ordena pelos eventos de Lamport. Um detalhe que custou um teste: a fila só
+começa a drenar numa microtarefa, para que ações chegadas no mesmo ciclo sejam
+ordenadas antes de a primeira executar. Além desse caminho, implementamos e
+testamos à parte uma versão do Ricart--Agrawala, com os estados \texttt{RELEASED},
+\texttt{WANTED} e \texttt{HELD}, os pedidos \texttt{REQUEST}, as respostas
+\texttt{REPLY} e o adiamento por prioridade. Ela serve para mostrar o algoritmo
+clássico, mas não está no caminho do jogo, já que a topologia já tem um líder
+autoritativo.
+
+\section{Desafios e decisões de implementação}
+
+O primeiro desafio foi casar gRPC com o navegador. Navegador não fala gRPC
+nativo sem gRPC-Web e um proxy no meio, e isso era mais uma peça para subir e
+manter. Resolvemos usando WebSocket só na fronteira cliente--servidor e deixando
+o gRPC entre os nós, que é exatamente onde mora a parte distribuída do trabalho.
+
+O segundo foi separar o que é informação pública do que é estado para recuperar.
+Mostrar quantas cartas cada um tem basta para desenhar a mesa, mas não dá para
+uma réplica assumir a partida só com isso. Então a projeção que vai pelo
+WebSocket esconde as mãos dos outros, enquanto o \texttt{ReplicateState} leva o
+estado completo num campo interno. Também encurtamos o \emph{backoff} de
+reconexão do gRPC para no máximo um segundo; sem isso, um nó que voltava podia
+ficar inalcançável por tempo demais.
+
+Teve também um bug bom de contar: nos testes da fila, começar a drenar na hora
+fazia a primeira ação rodar antes de a gente comparar com outra que chegava no
+mesmo ciclo. Adiar o início para uma microtarefa resolveu. E mantivemos o motor
+puro, com gerador aleatório injetável, o que deixa embaralhamento e efeitos
+reprodutíveis nos testes.
+
+\section{Validação}
+
+Rodamos 64 testes automatizados no Node.js 20: 28 no motor e 36 no servidor. Os
+do motor cobrem baralho, regras, cartas de ação, compra, vitória e o
+reembaralhamento do descarte. Os do servidor cobrem Lamport, eleição Bully,
+serialização, Ricart--Agrawala, heartbeat, replicação, WebSocket e o
+encaminhamento gRPC. Todos passaram.
+
+Fora os testes, fizemos um ensaio de ponta a ponta com o Docker Compose:
+subimos os três nós e o front, o nó 3 foi eleito, dois jogadores entraram pelos
+nós 1 e 2, as ações foram encaminhadas ao líder e os dois viram o mesmo topo de
+descarte e o mesmo jogador da vez. Pensando na segunda entrega, derrubamos o
+líder no meio da partida: passado o timeout, o nó 2 ganhou a nova eleição e
+seguiu o jogo a partir da cópia replicada. É esse ensaio que mostra as peças
+funcionando juntas, não só cada módulo no seu canto.
+
+\section{Divisão do trabalho}
+
+O Rian cuidou do motor e dos testes de regra. O Gustavo fez o contrato gRPC, o
+WebSocket, o encaminhamento ao líder e o cliente web. O Tusca escreveu o
+Lamport, o Bully e os dois mecanismos de exclusão mútua. O Grilo fez o
+heartbeat, a replicação, a reintegração e a parte de Docker. Os contratos
+combinados cedo e o orquestrador foram o que permitiu integrar sem muito atrito,
+e a validação final foi feita pelo grupo todo.
+
+\section{Conclusão}
+
+Para a primeira entrega, o sistema entrega três nós, RPC por gRPC e dois
+algoritmos de coordenação escritos à mão: Lamport e Bully. Dá para ver esses
+conceitos funcionando numa coisa concreta, com jogadores em servidores
+diferentes compartilhando a mesma partida de forma coordenada. A serialização
+no líder, o heartbeat e a replicação já deixam o terreno pronto para a segunda
+entrega. Ficaram de fora, conscientemente, consenso por quórum, persistência,
+autenticação e o tratamento de partição de rede.
+
+\bibliographystyle{sbc}
+\bibliography{referencias}
+
+\end{document}
