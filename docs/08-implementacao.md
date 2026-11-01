@@ -1,6 +1,7 @@
-# 08 — Relatório: Uno Distribuído
+# 08 — Implementação Integrada, Validação e Demonstração
 
-> Rascunho do relatório técnico (base para o PDF no template SBC).
+> Documento técnico detalhado da implementação. O artigo submetido na Entrega 1 fica em
+> [`../sbc_template/main.tex`](../sbc_template/main.tex) e foi compilado com 4 páginas.
 > PUC Minas — Computação Distribuída — 2026.2 — Prof. Luigi D. C. Soares.
 > Grupo: Rian (Motor), Gustavo (Transporte & Front), Tusca (Coordenação), Grilo (Resiliência & Infra).
 
@@ -120,8 +121,9 @@ Arquivo: `packages/node-server/src/coordination/lamport.js`.
 
 - Classe `LamportClock` **manual**: `tick()` (L = L+1 ao enviar/gerar evento) e
   `update(Lm)` (L = max(L, Lm)+1 ao receber).
-- Helpers `stampOutgoing`/`observeIncoming` plugam Lamport em **toda** mensagem gRPC e
-  WebSocket, sem a camada de transporte precisar conhecer a regra.
+- Helpers `stampOutgoing`/`observeIncoming` centralizam a regra nas mensagens que
+  carregam `lamport`; mensagens WebSocket sem timestamp avançam o relógio como eventos
+  locais.
 - `compareEvents` define **ordem total** (desempate por `nodeId`), usada na fila de
   exclusão mútua para ordenar jogadas quase simultâneas de forma determinística.
 
@@ -139,7 +141,7 @@ Arquivo: `packages/node-server/src/coordination/election.js`.
   eleição com estado vazio (evita que um nó de id alto que volta apague a partida).
 - A lógica é pura: o transporte (gRPC) é injetado por callbacks.
 
-### 4.5. Exclusão mútua distribuída (Entrega 1 — esticar) — Frente C
+### 4.5. Exclusão mútua distribuída (Entrega 1 — complemento) — Frente C
 
 Arquivo: `packages/node-server/src/coordination/mutex.js`.
 
@@ -148,7 +150,7 @@ Arquivo: `packages/node-server/src/coordination/mutex.js`.
   evento altera o estado por vez — a seção crítica é o "direito de jogar a vez".
 - **(2) `RicartAgrawala`** (implementado como extra para pontuar): algoritmo clássico de
   exclusão mútua por permissões (REQUEST/REPLY, estados RELEASED/WANTED/HELD, adiamento),
-  também baseado em Lamport. Disponível e testado.
+  também baseado em Lamport. Disponível e testado, mas não está no caminho do jogo.
 
 ### 4.6. Tratamento de falhas (Entrega 2 — obrigatório) — Frente D
 
@@ -184,7 +186,8 @@ Arquivo: `packages/node-server/src/resilience/replication.js` (`StateReplicator`
 Para as 4 frentes trabalharem em paralelo sem travar, três contratos foram fixados cedo:
 
 1. **`packages/proto/uno.proto`** — mensagens gRPC entre nós (`UnoNode`, `GameState`).
-2. **`message GameState`** — o que o motor expõe e o que é replicado (inclui `engine_state`).
+2. **`message GameState`** — contrato de estado entre as frentes; o motor projeta os
+   campos públicos/privados e o `MatchService` acrescenta `engine_state` à replicação.
 3. **Mensagens WebSocket** browser↔nó (`JoinMatch`/`PlayCard`/`DrawCard`/`SayUno` →
    `StateUpdate`/`Error`/`Info`).
 
@@ -233,7 +236,7 @@ A partida inicia automaticamente com 2 jogadores. Cada browser recebe **sua mão
 
 ### Passo 3 — Demonstração de falha (Entrega 2)
 ```bash
-docker stop cd-node3-1     # derruba o LÍDER no meio da partida
+docker compose stop node3     # derruba o LÍDER no meio da partida
 ```
 Observe nos logs das réplicas (em ~3s):
 ```
@@ -241,14 +244,15 @@ Observe nos logs das réplicas (em ~3s):
 [nó 2 ...] 👑 sou o novo LÍDER (retomando partida do estado replicado, lamport=...)
 ```
 - O **nó 2** assume (próximo maior id) e **retoma a partida do estado replicado**.
-- O front reconecta automaticamente ao próximo nó (failover das abas) com o mesmo nome —
-  a partida **continua do ponto exato**, com o mesmo topo de descarte e as mesmas mãos.
+- As abas conectadas aos nós 1 e 2 permanecem abertas e a partida **continua do ponto
+  exato**, com o mesmo topo e as mesmas mãos. Se uma aba estiver ligada diretamente ao
+  nó derrubado, o front tenta automaticamente os outros endereços e refaz `JoinMatch`.
 > Requisitos evidenciados: **detecção de falha (heartbeat)**, **re-eleição Bully**,
 > **replicação** (o novo líder não começa do zero).
 
 ### Passo 4 — Reintegração (opcional)
 ```bash
-docker start cd-node3-1
+docker compose start node3
 ```
 O nó 3 volta, ouve o líder atual pelos heartbeats e **entra como réplica** (não reassume
 nem apaga a partida), sendo ressincronizado com o estado corrente.

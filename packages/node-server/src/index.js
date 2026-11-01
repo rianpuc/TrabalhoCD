@@ -1,23 +1,19 @@
-// Ponto de entrada do NÓ servidor.
-// Junta as frentes: gRPC (B), WebSocket (B), coordenação (C), resiliência (D).
+// Ponto de entrada do nó servidor. Junta as quatro partes: gRPC, WebSocket,
+// coordenação e resiliência.
 //
-// Config via variáveis de ambiente (ver docker-compose.yml):
-//   NODE_ID      -> id numérico do nó (usado na eleição Bully)
-//   GRPC_PORT    -> porta do servidor gRPC (entre nós)
-//   WS_PORT      -> porta do WebSocket (browser)
-//   PEERS        -> lista dos outros nós, separada por vírgula. Cada item é
-//                   "nodeN:porta" (id = N, convenção do docker-compose) ou
-//                   "id@host:porta" (ex.: "2@127.0.0.1:50052", p/ rodar local)
-//   HEARTBEAT_INTERVAL_MS / HEARTBEAT_TIMEOUT_MS -> opcionais (detector de falha)
+// Config por variável de ambiente (ver docker-compose.yml):
+//   NODE_ID    -> id numérico do nó (usado na eleição Bully)
+//   GRPC_PORT  -> porta gRPC (entre nós)
+//   WS_PORT    -> porta WebSocket (browser)
+//   PEERS      -> os outros nós, separados por vírgula: "nodeN:porta" ou
+//                 "id@host:porta" (ex.: "2@127.0.0.1:50052", pra rodar local)
+//   HEARTBEAT_INTERVAL_MS / HEARTBEAT_TIMEOUT_MS -> opcionais
 //
-// Ciclo de vida:
-//  1. Sobe gRPC + WS e começa a trocar heartbeats.
-//  2. Se nesse intervalo ouvir um líder já ativo (nó voltando após falha),
-//     entra como RÉPLICA dele. Senão, dispara a eleição Bully.
-//  3. Líder: aplica jogadas (serializadas em ordem de Lamport) e replica o
-//     estado completo. Réplicas: encaminham ações ao líder e guardam a cópia.
-//  4. Líder some dos heartbeats -> nova eleição -> o vencedor continua a
-//     partida a partir do estado replicado.
+// Ciclo de vida: sobe gRPC + WS e começa os heartbeats; se ouvir um líder ativo
+// nesse meio-tempo, entra como réplica dele, senão abre a eleição. O líder
+// aplica as jogadas (serializadas por Lamport) e replica o estado completo; as
+// réplicas encaminham ações e guardam a cópia. Se o líder some dos heartbeats,
+// nova eleição, e o vencedor continua do estado replicado.
 
 import { startGrpcServer } from './grpc/server.js';
 import { startWsServer } from './ws/server.js';
@@ -62,7 +58,7 @@ const target = (id) => {
   return t;
 };
 
-// --- Coordenação (Frente C) -------------------------------------------------
+// --- Coordenação: Lamport, eleição Bully, exclusão mútua --------------------
 const election = new BullyElection({
   nodeId: config.nodeId,
   peerIds: config.peerIds,
@@ -85,7 +81,7 @@ const isLeader = () => election.isLeader();
 
 const serializer = new LeaderSerializer(clock);
 
-// --- Resiliência (Frente D) -------------------------------------------------
+// --- Resiliência: detecção de falha e replicação ---------------------------
 const detector = new FailureDetector({
   nodeId: config.nodeId,
   peerIds: config.peerIds,
@@ -138,7 +134,7 @@ function replicateNow(snapshot = matchService.snapshot()) {
   });
 }
 
-// --- Partida (Frentes A + B) -------------------------------------------------
+// --- Partida: motor + adaptação ao transporte ------------------------------
 const matchService = new MatchService({
   isLeader,
   forwardToLeader: async (action) => {

@@ -1,5 +1,5 @@
-// Carregamento do contrato gRPC (packages/proto/uno.proto) — frente B (Transporte).
-// Isolado aqui para ser reusado pelo servidor e pelos clientes de peers.
+// Carrega o contrato gRPC (packages/proto/uno.proto). Fica isolado aqui pra ser
+// reusado pelo servidor e pelos clientes dos peers.
 
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';

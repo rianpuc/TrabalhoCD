@@ -1,6 +1,6 @@
 # packages/proto — Contrato gRPC compartilhado
 
-**Dono:** P2 (Transporte) + P3 (Coordenação).
+**Responsáveis:** Gustavo (Transporte) + Tusca (Coordenação).
 **Conteúdo:** `uno.proto` — contrato de mensagens entre os NÓS (servidor ↔ servidor).
 
 > Este é um **contrato congelado**: mudanças aqui afetam todas as frentes.

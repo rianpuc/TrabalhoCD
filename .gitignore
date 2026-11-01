@@ -18,5 +18,5 @@ coverage/
 .idea/
 .DS_Store
 
-# enunciado (não versionar o PDF)
+# PDFs locais/gerados (o enunciado já rastreado não é afetado)
 *.pdf

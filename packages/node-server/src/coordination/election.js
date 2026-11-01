@@ -1,35 +1,28 @@
-// Eleição de líder — algoritmo do Valentão (Bully) — frente C (Coordenação).
-// Implementação MANUAL (requisito da matéria: sem biblioteca de eleição).
+// Eleição de líder pelo algoritmo do Valentão (Bully), feito à mão.
 // Ver docs/03-requisitos-distribuidos.md item 3.
 //
-// Esta classe contém APENAS a lógica do algoritmo. O transporte (gRPC) é
-// injetado via callbacks, para não invadir a frente de Transporte (grpc/).
+// Só a lógica mora aqui; o transporte (gRPC) entra por callbacks, pra não
+// invadir a camada de transporte.
 //
-// Ideia do Bully:
-//  - Cada nó tem um id numérico. Vence a eleição o MAIOR id vivo.
-//  - Quando um nó percebe que o líder caiu, ele manda Election para todos
-//    com id MAIOR que o seu.
-//      * Se ninguém maior responde (dentro de um timeout) -> ele se declara
-//        líder e anuncia Coordinator para todos.
-//      * Se alguém maior responde (OK), ele desiste e espera o anúncio de
-//        Coordinator; se o anúncio não vier a tempo, recomeça a eleição.
-//  - Ao receber Election de um id MENOR: responde OK e inicia a própria eleição.
-//  - Ao receber Coordinator(id): registra `id` como líder.
+// Resumo do Bully: cada nó tem um id numérico e vence o maior id vivo.
+//  - Ao achar que o líder caiu, manda Election pra todos de id MAIOR.
+//      * ninguém maior responde no timeout -> ele se declara líder e anuncia
+//        Coordinator pra todos.
+//      * alguém maior responde (OK) -> ele desiste e espera o Coordinator; se
+//        não vier a tempo, recomeça.
+//  - Recebeu Election de um id MENOR: responde OK e abre a própria eleição.
+//  - Recebeu Coordinator(id): registra `id` como líder.
 
-const DEFAULT_ELECTION_TIMEOUT = 1500; // ms p/ esperar resposta de alguém maior
-const DEFAULT_COORDINATOR_TIMEOUT = 3000; // ms p/ esperar o anúncio do novo líder
+const DEFAULT_ELECTION_TIMEOUT = 1500; // ms esperando resposta de alguém maior
+const DEFAULT_COORDINATOR_TIMEOUT = 3000; // ms esperando o anúncio do novo líder
 
 export class BullyElection {
   /**
    * @param {object}   opts
-   * @param {number}   opts.nodeId          id numérico deste nó.
-   * @param {number[]} opts.peerIds         ids numéricos dos OUTROS nós.
-   * @param {object}   [opts.transport]     callbacks de transporte (injetados):
-   *   @param {(toId:number)=>Promise<boolean>} transport.sendElection
-   *          envia Election ao nó `toId`; resolve `true` se recebeu OK.
-   *   @param {(toId:number)=>Promise<void>}    transport.sendCoordinator
-   *          anuncia que ESTE nó é o líder ao nó `toId`.
-   * @param {(leaderId:number)=>void} [opts.onLeaderChange] notificação de novo líder.
+   * @param {number}   opts.nodeId          id deste nó.
+   * @param {number[]} opts.peerIds         ids dos outros nós.
+   * @param {object}   [opts.transport]     callbacks { sendElection, sendCoordinator }.
+   * @param {(leaderId:number)=>void} [opts.onLeaderChange]
    * @param {object}   [opts.timeouts]      { election, coordinator } em ms.
    * @param {()=>number} [opts.now]         relógio injetável (testes).
    */

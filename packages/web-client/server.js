@@ -1,5 +1,4 @@
-// Servidor HTTP estático mínimo para o front — frente P2.
-// Sem dependências externas (usa http/fs nativos).
+// Servidor HTTP estático mínimo pro front, só com módulos nativos.
 
 import http from 'node:http';
 import fs from 'node:fs';

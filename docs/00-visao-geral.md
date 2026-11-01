@@ -17,12 +17,12 @@ e replicam dados). Escolhemos Uno porque:
 
 ## Por que é "distribuído" de verdade
 
-- **≥ 2 nós** (requisito): teremos múltiplos servidores em containers Docker.
+- A configuração padrão possui **3 nós** em containers Docker (o requisito mínimo é 2).
 - Um servidor é o **líder autoritativo** da partida; os demais são **réplicas**.
 - Se o líder **cair**, um novo é **eleito** e a partida continua (entrega 2).
 - Eventos dos jogadores são **ordenados** por relógio lógico (Lamport).
-- O acesso ao estado da partida (jogar carta, comprar) é protegido por
-  **exclusão mútua distribuída** — só o jogador da vez altera o estado.
+- Mutações passam por uma fila serial no líder; uma implementação independente de
+  Ricart–Agrawala demonstra exclusão mútua distribuída.
 
 ## Fora de escopo (para caber em 2 dias)
 

@@ -1,25 +1,19 @@
-// Exclusão mútua distribuída — frente C (Coordenação).
-// Implementação MANUAL (requisito da matéria). Ver docs/03 item 4.
+// Exclusão mútua distribuída, feita à mão. Ver docs/03 item 4.
 //
-// Oferecemos DUAS estratégias, conforme o doc recomenda:
-//
-//  (1) LeaderSerializer — simples e suficiente para o prazo: o LÍDER é dono
-//      da seção crítica (o "direito de jogar a vez"). Todas as mutações do
-//      estado passam por uma FILA ÚNICA, garantindo que só um evento altere
-//      o estado por vez. A ordem de atendimento respeita o relógio de Lamport
+// Duas estratégias:
+//  (1) LeaderSerializer — a que roda no jogo: o líder é dono da seção crítica
+//      (o "direito de jogar a vez"). Toda mutação passa por uma fila única,
+//      então só um evento altera o estado por vez. A ordem respeita Lamport
 //      (ordem total, com desempate por nodeId).
+//  (2) RicartAgrawala — o clássico distribuído, implementado como extra: cada
+//      nó pede permissão a todos antes de entrar na seção crítica e entra
+//      quando recebe REPLY de todos. Também usa Lamport.
 //
-//  (2) RicartAgrawala — algoritmo clássico distribuído (a "esticada" que
-//      pontua mais): cada nó pede permissão a todos os outros antes de entrar
-//      na seção crítica; entra quando recebe REPLY de todos. Também usa Lamport.
-//
-// Ambas são lógica pura: o transporte (gRPC) é injetado por callback.
+// Tudo é lógica pura; o transporte entra por callback.
 
 import { compareEvents } from './lamport.js';
 
-// ---------------------------------------------------------------------------
 // (1) Serialização no líder — fila única de mutações.
-// ---------------------------------------------------------------------------
 
 export class LeaderSerializer {
   /**
@@ -41,12 +35,10 @@ export class LeaderSerializer {
   enqueue(event, task) {
     return new Promise((resolve, reject) => {
       this._queue.push({ event, task, resolve, reject });
-      // Mantém a fila ordenada pela regra de ordem total de Lamport.
       this._queue.sort((a, b) => compareEvents(a.event, b.event));
-      // Adia o início do dreno por uma microtask: itens enfileirados no mesmo
-      // "tick" são reordenados juntos antes de a execução começar. Depois que
-      // o dreno arranca, novos itens entram na fila já ordenada e são
-      // atendidos em seguida (ninguém fura a execução em andamento).
+      // Adia o dreno por uma microtask pra que itens enfileirados no mesmo tick
+      // sejam reordenados antes de a execução começar (senão a primeira a
+      // chegar furava a fila — bug pego em teste).
       this._scheduleDrain();
     });
   }
@@ -83,25 +75,11 @@ export class LeaderSerializer {
   }
 }
 
-// ---------------------------------------------------------------------------
-// (2) Ricart–Agrawala — exclusão mútua distribuída baseada em permissões.
-// ---------------------------------------------------------------------------
-//
-// Estados por nó:
-//  - RELEASED: fora da seção crítica, sem interesse.
-//  - WANTED:   quer entrar; enviou REQUEST a todos e aguarda REPLY de todos.
-//  - HELD:     dentro da seção crítica.
-//
-// Regras:
-//  - Ao querer entrar: marca WANTED, registra (ts, nodeId) do pedido, envia
-//    REQUEST(ts, nodeId) a todos os peers e espera REPLY de TODOS.
-//  - Ao receber REQUEST(ts_j, j):
-//      * se RELEASED: responde REPLY imediatamente.
-//      * se HELD: adia (coloca j na fila de adiados).
-//      * se WANTED: compara (ts_j, j) com o próprio pedido; se o pedido alheio
-//        tem prioridade (vem antes na ordem de Lamport), responde REPLY; senão
-//        adia.
-//  - Ao sair (release): responde REPLY a todos os pedidos adiados.
+// (2) Ricart–Agrawala — exclusão mútua por permissões.
+// Estados por nó: RELEASED (sem interesse), WANTED (pediu e espera REPLY de
+// todos) e HELD (dentro da seção crítica). Ao receber um REQUEST: responde na
+// hora se está RELEASED, ou se está WANTED mas o pedido alheio tem prioridade
+// na ordem de Lamport; senão adia. Ao sair, responde os pedidos adiados.
 
 export const MutexState = Object.freeze({
   RELEASED: 'RELEASED',

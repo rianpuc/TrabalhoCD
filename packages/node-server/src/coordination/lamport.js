@@ -1,5 +1,4 @@
-// Relógio lógico de Lamport — frente C (Coordenação).
-// Implementação MANUAL (requisito da matéria: não usar lib).
+// Relógio lógico de Lamport, implementado à mão (requisito da matéria).
 // Ver docs/03-requisitos-distribuidos.md item 2.
 
 export class LamportClock {
@@ -7,18 +6,18 @@ export class LamportClock {
     this.value = initial;
   }
 
-  /** Valor atual do relógio (sem avançar). */
+  /** Valor atual, sem avançar. */
   get() {
     return this.value;
   }
 
-  /** Antes de enviar uma mensagem / gerar um evento local: L = L + 1. */
+  /** Antes de enviar/gerar um evento: L = L + 1. */
   tick() {
     this.value += 1;
     return this.value;
   }
 
-  /** Ao receber uma mensagem com timestamp `received`: L = max(L, Lm) + 1. */
+  /** Ao receber um timestamp: L = max(L, recebido) + 1. */
   update(received) {
     const incoming = Number(received) || 0;
     this.value = Math.max(this.value, incoming) + 1;
@@ -35,36 +34,19 @@ export function compareEvents(a, b) {
   return a.nodeId - b.nodeId;
 }
 
-// --- Helpers de integração com o transporte (gRPC/WebSocket) ---------------
-// Objetivo: a camada de transporte (frente B) pluga estas funções em TODA
-// mensagem enviada/recebida, sem precisar conhecer a regra de Lamport.
+// Helpers para o transporte carimbar/observar o relógio em cada mensagem sem
+// precisar conhecer a regra de Lamport.
 
-/**
- * Carimba uma mensagem de saída com o timestamp de Lamport deste nó.
- * Avança o relógio (tick) e devolve uma CÓPIA da mensagem com `lamport` setado.
- *
- * @param {LamportClock} clock
- * @param {object} message  payload a enviar (ex.: ActionRequest).
- * @returns {object} cópia de `message` com o campo `lamport` preenchido.
- */
+/** Carimba `lamport` numa mensagem de saída (avança o relógio) e devolve uma cópia. */
 export function stampOutgoing(clock, message = {}) {
   const lamport = clock.tick();
   return { ...message, lamport };
 }
 
-/**
- * Processa uma mensagem recebida: aplica a regra de atualização de Lamport
- * com base no `lamport` que veio na mensagem (se houver).
- * Não muta a mensagem; apenas avança o relógio e retorna o novo valor.
- *
- * @param {LamportClock} clock
- * @param {object} message  payload recebido (pode conter `lamport`).
- * @returns {number} novo valor do relógio local.
- */
+/** Observa o `lamport` de uma mensagem recebida; sem timestamp, conta como evento local. */
 export function observeIncoming(clock, message = {}) {
   if (message && message.lamport != null) {
     return clock.update(message.lamport);
   }
-  // Mensagem sem timestamp: ainda assim conta como um evento local.
   return clock.tick();
 }

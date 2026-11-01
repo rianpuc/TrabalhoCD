@@ -1,4 +1,4 @@
-// Testes de integração da Frente B (Transporte & Front).
+// Testes de integração do transporte: WebSocket (browser) e gRPC entre nós.
 // Sobem um nó real (gRPC + WebSocket) como líder e exercitam o fluxo browser->nó:
 // JoinMatch de 2 jogadores -> partida inicia -> StateUpdate -> jogada/erro.
 //

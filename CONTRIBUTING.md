@@ -7,12 +7,12 @@ As frentes foram desenhadas para **não conflitar** (pastas/arquivos distintos).
 
 | Frente | Pessoa | Mexe principalmente em |
 |---|---|---|
-| **A — Motor do jogo** | P1 | `packages/game-engine/` |
-| **B — Transporte & Front** | P2 | `packages/node-server/src/grpc/`, `.../ws/`, `packages/web-client/` |
-| **C — Coordenação** | P3 | `packages/node-server/src/coordination/` |
-| **D — Resiliência & Infra** | P4 | `packages/node-server/src/resilience/`, `Dockerfile`, `docker-compose.yml` |
+| **A — Motor do jogo** | Rian | `packages/game-engine/` |
+| **B — Transporte & Front** | Gustavo | `packages/node-server/src/grpc/`, `.../ws/`, `packages/web-client/` |
+| **C — Coordenação** | Tusca | `packages/node-server/src/coordination/` |
+| **D — Resiliência & Infra** | Grilo | `packages/node-server/src/resilience/`, `Dockerfile`, `docker-compose.yml` |
 
-> O `packages/proto/uno.proto` é **compartilhado** (P2+P3): combinar no grupo antes de alterar.
+> O `packages/proto/uno.proto` é **compartilhado** (Gustavo + Tusca): combinar no grupo antes de alterar.
 
 ## Fluxo
 

@@ -1,13 +1,13 @@
-// Motor de jogo do Uno — Frente A (Rian).
-// Partida pura, em memória, sem rede. Estado imutável: cada ação retorna um novo estado.
-// Contrato de projeção pública: message GameState em packages/proto/uno.proto.
+// Motor de jogo do Uno: partida pura, em memória, sem rede.
+// Estado imutável — cada ação devolve um estado novo, o que ajuda a replicar
+// e a testar. Projeção pública: message GameState em packages/proto/uno.proto.
 
 import { buildDeck, shuffle } from './deck.js';
 import { isPlayable, nextPlayerIndex } from './rules.js';
 
 const HAND_SIZE = 7;
 
-/** Erro de regra de jogo (jogada inválida, fora da vez, etc.). */
+/** Erro de regra: jogada inválida, fora da vez, etc. */
 export class GameError extends Error {
   constructor(message) {
     super(message);
@@ -17,10 +17,9 @@ export class GameError extends Error {
 
 export class Match {
   /**
-   * Cria o estado inicial de uma partida.
+   * Cria o estado inicial da partida.
    * @param {string[]} playerIds  ids dos jogadores (ordem = ordem de assento)
-   * @param {() => number} rng    gerador aleatório injetável (p/ testes determinísticos)
-   * @returns estado imutável da partida
+   * @param {() => number} rng    gerador aleatório injetável (testes determinísticos)
    */
   static startMatch(playerIds, rng = Math.random) {
     if (!Array.isArray(playerIds) || playerIds.length < 2) {
@@ -32,14 +31,13 @@ export class Match {
 
     let deck = shuffle(buildDeck(), rng);
 
-    // distribui 7 cartas por jogador
     const hands = {};
     for (const id of playerIds) hands[id] = [];
     for (let n = 0; n < HAND_SIZE; n++) {
       for (const id of playerIds) hands[id].push(deck.pop());
     }
 
-    // abre o descarte com a primeira carta NÃO-coringa (simplifica o início)
+    // abre o descarte com a primeira carta não-coringa (simplifica o começo)
     let firstIdx = deck.length - 1;
     while (firstIdx >= 0 && deck[firstIdx].color === 'WILD') firstIdx--;
     if (firstIdx < 0) throw new GameError('baralho sem carta inicial válida');
@@ -54,18 +52,17 @@ export class Match {
       activeColor: firstCard.color,
       turnIndex: 0,
       clockwise: true,
-      pendingDraw: 0, // acúmulo de compra de +2/+4 a resolver
-      saidUno: {},    // playerId -> bool
+      pendingDraw: 0, // compras de +2/+4 ainda a resolver
+      saidUno: {},
       winner: null,
     };
 
-    // aplica o efeito da carta inicial, se for de ação
+    // se a carta inicial for de ação, aplica o efeito dela
     return Match.#applyStartCardEffect(state, firstCard);
   }
 
   /**
-   * Aplica uma ação de jogador e retorna o novo estado.
-   * @param state  estado atual
+   * Aplica uma ação e devolve o novo estado.
    * @param action { type, playerId, card?, chosenColor? }
    */
   static applyAction(state, action) {
@@ -80,9 +77,8 @@ export class Match {
   }
 
   /**
-   * Projeção serializável do estado para um jogador.
-   * Público = visível a todos; `hand` = mão privada do jogador consultado.
-   * Campos casam com message GameState (uno.proto).
+   * Projeção serializável para um jogador: tudo que é público + a mão de quem
+   * está consultando. Os campos batem com o GameState do uno.proto.
    */
   static toGameState(state, forPlayer) {
     return {
@@ -187,21 +183,16 @@ export class Match {
       throw new GameError('não é a vez deste jogador');
     }
 
-    // quantas comprar: pendência de +2/+4, senão 1
+    // compra a pendência de +2/+4 se houver; senão, 1 carta
     const toDraw = s.pendingDraw > 0 ? s.pendingDraw : 1;
     for (let i = 0; i < toDraw; i++) {
       Match.#ensureDrawPile(s);
       s.hands[playerId].push(s.drawPile.pop());
     }
 
-    if (s.pendingDraw > 0) {
-      // resolveu a pendência: passa a vez
-      s.pendingDraw = 0;
-      s.turnIndex = Match.#advance(s, 0);
-    } else {
-      // comprou 1 por opção: a vez passa (modelo simples: não força jogar a comprada)
-      s.turnIndex = Match.#advance(s, 0);
-    }
+    // em ambos os casos a vez passa — comprar por opção não força jogar a carta
+    s.pendingDraw = 0;
+    s.turnIndex = Match.#advance(s, 0);
     return s;
   }
 

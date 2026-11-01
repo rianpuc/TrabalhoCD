@@ -2,10 +2,8 @@ syntax = "proto3";
 
 package uno;
 
-// Serviço gRPC exposto por cada NÓ (servidor). Usado para comunicação
-// servidor <-> servidor. O browser NÃO fala gRPC (usa WebSocket).
-//
-// RASCUNHO do contrato — congelar no Dia 1 (ver docs/05-plano-de-trabalho.md).
+// Serviço gRPC exposto por cada nó (servidor). É a comunicação servidor <->
+// servidor; o browser não fala gRPC (usa WebSocket).
 service UnoNode {
   // ---- Jogo ----
   // Réplica encaminha uma ação de jogador ao líder.
