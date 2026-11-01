@@ -63,8 +63,8 @@ function onMessage(data) {
   let msg;
   try { msg = JSON.parse(data); } catch { return log('<< (não-JSON) ' + data); }
 
-  if (msg.type === 'Error') return log('⚠ ' + msg.message);
-  if (msg.type === 'Info') return log('ℹ ' + msg.message);
+  if (msg.type === 'Error') return log('erro: ' + msg.message);
+  if (msg.type === 'Info') return log('info: ' + msg.message);
   if (msg.type === 'StateUpdate') return render(msg.state, msg.you ?? me);
   log('<< ' + data);
 }
@@ -84,7 +84,7 @@ function render(state, you) {
     .join(' · ');
 
   const winner = state.winner
-    ? `<div class="turn-me">🏆 Vencedor: ${state.winner}</div>`
+    ? `<div class="turn-me">Vencedor: ${state.winner}</div>`
     : `<div class="${myTurn ? 'turn-me' : ''}">Vez de: ${state.currentTurn}${myTurn ? ' (você!)' : ''}</div>`;
 
   $('table').innerHTML = `

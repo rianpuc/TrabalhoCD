@@ -207,7 +207,7 @@ Sobe **3 nós** (WS em 8080/8081/8082, gRPC interno 50051) + o **front** em
 **O que mostrar nos logs:** cada nó inicia, troca heartbeats e a **eleição Bully**
 elege o nó de maior id (nó 3) como líder:
 ```
-[nó 3 ...] 👑 sou o novo LÍDER (retomando partida do estado replicado, lamport=0)
+[nó 3 ...] sou o novo líder (retomando a partida do estado replicado, lamport=0)
 [nó 1 ...] líder agora é o nó 3
 [nó 2 ...] líder agora é o nó 3
 ```
@@ -240,8 +240,8 @@ docker compose stop node3     # derruba o LÍDER no meio da partida
 ```
 Observe nos logs das réplicas (em ~3s):
 ```
-[nó 1 ...] 💀 líder 3 sem heartbeat há >3000ms -> iniciando eleição
-[nó 2 ...] 👑 sou o novo LÍDER (retomando partida do estado replicado, lamport=...)
+[nó 1 ...] líder 3 sem heartbeat há >3000ms -> iniciando eleição
+[nó 2 ...] sou o novo líder (retomando a partida do estado replicado, lamport=...)
 ```
 - O **nó 2** assume (próximo maior id) e **retoma a partida do estado replicado**.
 - As abas conectadas aos nós 1 e 2 permanecem abertas e a partida **continua do ponto

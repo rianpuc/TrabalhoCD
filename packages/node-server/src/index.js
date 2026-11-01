@@ -69,7 +69,7 @@ const election = new BullyElection({
   onLeaderChange: (leaderId) => {
     if (leaderId === config.nodeId) {
       const lamport = replicator.latest()?.lamport ?? 0;
-      log(`👑 sou o novo LÍDER (retomando partida do estado replicado, lamport=${lamport})`);
+      log(`sou o novo líder (retomando a partida do estado replicado, lamport=${lamport})`);
       // Alinha todas as réplicas com o estado que este nó tem.
       replicateNow();
     } else {
@@ -107,7 +107,7 @@ const detector = new FailureDetector({
   },
   getLeaderId: () => election.leaderId,
   onLeaderDown: (id) => {
-    log(`💀 líder ${id} sem heartbeat há >${config.heartbeat.timeout}ms -> iniciando eleição`);
+    log(`líder ${id} sem heartbeat há >${config.heartbeat.timeout}ms -> iniciando eleição`);
     election.startElection();
   },
   onPeerDown: (id) => log(`nó ${id} caiu (sem heartbeat)`),
