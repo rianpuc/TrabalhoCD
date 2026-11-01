@@ -1,6 +1,6 @@
-// Regras de jogada válida — frente P1.
+// Regras de jogada válida.
 
-/** Uma carta é jogável sobre o topo (considerando a cor ativa)? */
+/** Diz se a carta pode ser jogada em cima do topo, dada a cor ativa. */
 export function isPlayable(card, discardTop, activeColor) {
   if (card.color === 'WILD') return true;              // coringa sempre pode
   if (card.color === activeColor) return true;         // mesma cor ativa
@@ -8,7 +8,7 @@ export function isPlayable(card, discardTop, activeColor) {
   return false;
 }
 
-/** Próximo índice de jogador considerando sentido e efeitos (skip). */
+/** Próximo índice de jogador, considerando o sentido e o skip. */
 export function nextPlayerIndex(current, total, clockwise, skip = 0) {
   const step = (1 + skip) * (clockwise ? 1 : -1);
   return ((current + step) % total + total) % total;

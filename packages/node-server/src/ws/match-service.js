@@ -1,17 +1,15 @@
-// Serviço de partida por nó — frente B (Transporte).
-// Faz a cola entre: motor de jogo (Frente A), conexões WebSocket (browsers) e
-// o transporte gRPC (encaminhar ao líder / replicar).
+// Serviço de partida por nó: a cola entre o motor, as conexões WebSocket dos
+// browsers e o transporte gRPC (encaminhar ao líder / replicar).
 //
-// Responsabilidades:
-//  - manter o estado da partida (quando este nó é líder, é a verdade;
-//    quando é réplica, é a última cópia replicada pelo líder);
-//  - registrar jogadores (roster, no líder) e suas conexões WS (locais ao nó);
-//  - aplicar/encaminhar ações (inclusive JOIN, para jogadores em qualquer nó);
-//  - projetar o GameState e empurrar StateUpdate para cada browser (com mão privada).
+// O que ele faz:
+//  - guarda o estado da partida (no líder é a verdade; na réplica, a cópia);
+//  - registra jogadores e suas conexões WS (locais ao nó);
+//  - aplica ou encaminha ações (incluindo o JOIN);
+//  - projeta o GameState e empurra o StateUpdate pra cada browser, com a mão
+//    privada de cada um.
 //
-// Toda réplica guarda o estado COMPLETO do motor (campo `engineState` do
-// GameState replicado). Assim ela consegue mostrar a mão dos jogadores
-// conectados a ela e, se for promovida a líder, continuar a partida.
+// Toda réplica guarda o estado completo do motor (campo engineState do estado
+// replicado), pra mostrar a mão de quem está nela e poder assumir como líder.
 
 import { Match } from '@uno/game-engine';
 
@@ -25,7 +23,7 @@ export class MatchService {
    *   - isLeader  () => boolean   este nó é o líder autoritativo?
    *   - forwardToLeader (action) => Promise<Ack>  encaminha ação ao líder (gRPC)
    *   - replicate (gameStateMsg) => void  líder replica estado às réplicas
-   *   - serialize (action, task) => Promise  seção crítica (exclusão mútua, Frente C)
+   *   - serialize (action, task) => Promise  seção crítica (exclusão mútua)
    *   - log       (msg) => void
    */
   constructor({ matchId = DEFAULT_MATCH_ID, isLeader, forwardToLeader, replicate, serialize, log } = {}) {

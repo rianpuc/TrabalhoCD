@@ -1,6 +1,5 @@
-// Cliente web — frente B (Transporte & Front).
-// Renderiza o GameState recebido via WebSocket e envia ações
-// (PlayCard/DrawCard/SayUno). Cliente "burro": toda a lógica está no backend.
+// Cliente web: desenha o GameState que chega por WebSocket e manda as ações.
+// É um cliente burro — toda a lógica de jogo está no backend.
 
 const $ = (id) => document.getElementById(id);
 const logEl = $('log');

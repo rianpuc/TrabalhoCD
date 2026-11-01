@@ -1,4 +1,4 @@
-# Front web — frente P2.
+# Front web.
 FROM node:20-alpine
 WORKDIR /app
 COPY packages/web-client/package.json ./

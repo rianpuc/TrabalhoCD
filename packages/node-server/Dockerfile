@@ -1,4 +1,4 @@
-# Imagem de um NÓ servidor — frente P4.
+# Imagem de um nó servidor.
 FROM node:20-alpine
 WORKDIR /app
 

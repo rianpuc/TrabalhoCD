@@ -1,7 +1,6 @@
-// Servidor WebSocket (browser <-> nó) — frente B (Transporte).
-// Mensagens IN:  JoinMatch, PlayCard, DrawCard, SayUno
-// Mensagens OUT: StateUpdate, Error
-// Ver docs/02-arquitetura.md. A lógica de jogo fica no MatchService.
+// Servidor WebSocket (browser <-> nó).
+// Entra: JoinMatch, PlayCard, DrawCard, SayUno. Sai: StateUpdate, Error, Info.
+// A lógica de jogo fica no MatchService; aqui é só a ponte com o browser.
 
 import { WebSocketServer } from 'ws';
 import { observeIncoming } from '../coordination/lamport.js';

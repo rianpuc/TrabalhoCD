@@ -1,41 +1,29 @@
-// Detecção de falha (heartbeat) + replicação de estado — frente D (Resiliência).
-// Implementação MANUAL (requisito da matéria). Ver docs/03-requisitos-distribuidos.md
-// itens 5 e 6.
+// Detecção de falha (heartbeat) + replicação de estado, feito à mão.
+// Ver docs/03-requisitos-distribuidos.md itens 5 e 6.
 //
-// Assim como em coordination/, estas classes contêm APENAS a lógica. O
-// transporte (gRPC) é injetado via callbacks, para não invadir a frente de
-// Transporte (grpc/).
+// Como na coordenação, aqui é só a lógica; o transporte entra por callback.
 
 const DEFAULT_HEARTBEAT_INTERVAL = 1000; // ms entre heartbeats enviados
 const DEFAULT_HEARTBEAT_TIMEOUT = 3000; // ms sem notícia do líder -> morto
 
-// ---------------------------------------------------------------------------
 // FailureDetector — heartbeats periódicos + timeout.
-// ---------------------------------------------------------------------------
-//
-// Ideia:
-//  - A cada `interval` ms, o nó envia Heartbeat a todos os peers.
-//  - Todo contato bem-sucedido com um peer (Ack do heartbeat que enviamos, ou
-//    heartbeat recebido dele) atualiza `lastSeen[peer]`.
-//  - Se o LÍDER atual (diferente de mim) ficar mais de `timeout` ms sem dar
-//    notícia, ele é considerado morto -> onLeaderDown() (dispara eleição Bully).
-//  - O alarme dispara UMA vez por líder; volta a armar quando um novo líder é
-//    registrado (ou o mesmo volta a responder).
-//  - Detecção não é perfeita: um nó lento pode parecer morto (ver glossário).
+// A cada `interval`, manda Heartbeat a todos os peers. Qualquer contato bom
+// (Ack ou heartbeat recebido) atualiza o lastSeen do peer. Se o líder atual
+// ficar mais de `timeout` sem dar notícia, é dado como morto e dispara
+// onLeaderDown (que inicia a eleição). O alarme toca uma vez por líder e rearma
+// quando chega um novo. A detecção não é perfeita: um nó lento parece morto.
 
 export class FailureDetector {
   /**
    * @param {object}   opts
-   * @param {number}   opts.nodeId          id numérico deste nó.
-   * @param {number[]} opts.peerIds         ids numéricos dos OUTROS nós.
-   * @param {object}   [opts.transport]     callbacks de transporte (injetados):
-   *   @param {(toId:number, msg:object)=>Promise<boolean>} transport.sendHeartbeat
-   *          envia HeartbeatMsg ao nó `toId`; resolve `true` se recebeu Ack.
-   * @param {()=>number|null} opts.getLeaderId  id do líder atual (ex.: election.leaderId).
-   * @param {()=>void} [opts.onLeaderDown]  callback quando o líder é dado como morto.
-   * @param {(id:number)=>void} [opts.onPeerDown] notificação de peer caído.
-   * @param {(id:number)=>void} [opts.onPeerUp]   notificação de peer (re)visto.
-   * @param {LamportClock} [opts.clock]     relógio de Lamport (carimba heartbeats).
+   * @param {number}   opts.nodeId
+   * @param {number[]} opts.peerIds         ids dos outros nós.
+   * @param {object}   [opts.transport]     callback { sendHeartbeat }.
+   * @param {()=>number|null} opts.getLeaderId  id do líder atual.
+   * @param {()=>void} [opts.onLeaderDown]
+   * @param {(id:number)=>void} [opts.onPeerDown]
+   * @param {(id:number)=>void} [opts.onPeerUp]
+   * @param {LamportClock} [opts.clock]
    * @param {object}   [opts.timeouts]      { interval, timeout } em ms.
    * @param {()=>number} [opts.now]         relógio físico injetável (testes).
    */
@@ -152,20 +140,13 @@ export class FailureDetector {
   }
 }
 
-// ---------------------------------------------------------------------------
 // StateReplicator — replicação primário-backup do GameState.
-// ---------------------------------------------------------------------------
-//
-// Ideia:
-//  - No LÍDER (primário): após cada mutação, replicate(state) carimba o estado
-//    com Lamport + leaderId e chama ReplicateState em todas as réplicas.
-//  - Nas RÉPLICAS (backups): onReplicateState(state) guarda a cópia mais
-//    recente. Estados com Lamport menor que o último aplicado são descartados
-//    (mensagem atrasada/fora de ordem), garantindo que a réplica nunca regride.
-//  - Se o líder cair, a réplica promovida continua a partida a partir de
-//    latest() — o ponto exato da última jogada confirmada.
-//  - Reintegração: um nó que volta recebe o estado completo na próxima
-//    replicação (cada ReplicateState carrega o GameState inteiro).
+// No líder: depois de cada mutação, replicate() carimba o estado com Lamport +
+// leaderId e chama ReplicateState em todas as réplicas. Nas réplicas:
+// onReplicateState() guarda a cópia mais recente e descarta estado com Lamport
+// menor que o último aplicado, pra nunca regredir. Se o líder cai, a réplica
+// promovida continua de latest(). Um nó que volta recebe o estado inteiro na
+// próxima replicação.
 
 export class StateReplicator {
   /**

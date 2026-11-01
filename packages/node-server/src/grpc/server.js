@@ -1,10 +1,9 @@
-// Servidor gRPC entre nós — frente B (Transporte).
-// Carrega o contrato de packages/proto/uno.proto e implementa o serviço UnoNode.
-// Também cria clientes para os peers (ForwardAction/ReplicateState/Election/...).
+// Servidor gRPC entre nós. Carrega o contrato de packages/proto/uno.proto,
+// implementa o serviço UnoNode e cria os clientes para os peers.
 //
-// O transporte é "burro": ele NÃO conhece as regras do jogo, da eleição ou da
-// replicação. Em vez disso, recebe `handlers` (injetados pelo index.js) e os
-// invoca quando uma RPC chega. Toda mensagem é carimbada/observada com Lamport.
+// O transporte é burro: não conhece regra de jogo, eleição ou replicação.
+// Ele recebe `handlers` do orquestrador e os chama quando uma RPC chega. Toda
+// mensagem é carimbada/observada com Lamport.
 
 import grpc from '@grpc/grpc-js';
 import { loadProto } from './proto.js';
