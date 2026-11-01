@@ -1,6 +1,7 @@
 # 01 — Decisões (ADR da etapa de discovery)
 
-Registro curto das decisões tomadas e o **porquê**. Se mudarmos algo, atualizamos aqui.
+Registro curto das decisões tomadas e do motivo. Decisões históricas são mantidas;
+quando deixam de valer, recebem o estado **superada** e apontam para a decisão substituta.
 
 ---
 
@@ -41,15 +42,18 @@ autoritativo), replicação (backups), e tratamento de falha (líder cai → nov
 para demonstrar tolerância a falhas.
 
 ## D7 — Requisitos escolhidos
-**Entrega 1 (precisamos de ≥2, vamos entregar mais para pontuar):**
-- ✅ **gRPC (RPC)** — comunicação entre nós.
-- ✅ **Relógio lógico (Lamport)** — ordenação de eventos de jogo.
-- ✅ **Eleição de líder** — algoritmo do Valentão (Bully) ou Anel.
-- 🔶 **Exclusão mútua distribuída** — opcional/esticar: proteger o "direito de jogar".
+**Decisão final da Entrega 1:**
+- **RPC com gRPC** — toda comunicação entre servidores.
+- **Relógio lógico de Lamport** — ordenação causal de ações e estados.
+- **Eleição de líder pelo algoritmo Bully** — escolha do nó autoritativo.
+- **Controle de concorrência** — `LeaderSerializer` no caminho do jogo e uma
+  implementação independente de Ricart–Agrawala como complemento didático.
 
-**Entrega 2:**
-- ✅ **Tratamento de falhas** (obrigatório) — detecção via heartbeat + re-eleição.
-- ✅ **Replicação** do estado da partida (escolhido entre réplicas / 2PC / análise).
+O enunciado exige pelo menos dois requisitos; RPC, Lamport e Bully são os três
+requisitos principais defendidos no relatório da Entrega 1.
+
+**Extensão já implementada para a Entrega 2:** detecção de falhas por heartbeat e
+replicação primário-backup. Não foi implementado 2PC.
 
 ## D8 — Escopo de regras do Uno
 **Decisão:** subconjunto jogável (ver `04-regras-do-uno.md`), sem variações caseiras.
@@ -73,15 +77,17 @@ vazio e apagaria a partida. Os jogadores conectados a réplicas também precisam
 
 **Limitação conhecida:** partição de rede pode gerar dois líderes (sem quórum) — fora do escopo.
 
-## D10 — Líder fixo provisório no transporte (até a eleição existir)
-**Decisão:** enquanto a eleição de líder (Frente C) não estiver integrada, o líder é
-definido de forma **estática** pela variável de ambiente `LEADER_ID` (default: `node1`).
-O transporte (Frente B) expõe os ganchos `isLeader()` e `leaderTarget()` em
-`node-server/src/index.js`, que a eleição dinâmica deve substituir depois.
-**Motivo:** desacoplar as frentes — o jogo já roda ponta a ponta (gRPC + WebSocket +
-encaminhamento ao líder) sem depender da eleição estar pronta.
-**Consequência:** temporário; não tolera queda do líder até a Frente C/D assumir o papel.
-Detalhes de implementação em [`08-implementacao-frente-b.md`](08-implementacao-frente-b.md).
+## D10 — Líder fixo provisório no transporte (superada)
+**Estado:** **superada por D9 e D11**. Esta decisão é mantida apenas para registrar a
+etapa intermediária da integração.
+
+**Decisão histórica:** antes da integração da eleição, o líder era definido pela variável
+`LEADER_ID` (default: `node1`). O transporte expunha os ganchos `isLeader()` e
+`leaderTarget()` para permitir o jogo ponta a ponta sem depender da Frente C.
+
+**Situação atual:** `LEADER_ID` foi removido. `BullyElection` mantém o líder dinâmico e o
+`FailureDetector` dispara nova eleição quando necessário. A implementação corrente está
+documentada em [`08-implementacao.md`](08-implementacao.md).
 
 
 ## D11 — Implementação da coordenação (Frente C)
@@ -91,9 +97,10 @@ Detalhes de implementação em [`08-implementacao-frente-b.md`](08-implementacao
 - **Lógica pura com transporte injetado por callback** (`sendElection`, `sendCoordinator`,
   `sendRequest`, `sendReply`): a coordenação não abre socket nem conhece gRPC; o
   orquestrador liga os callbacks aos stubs.
-- **Lamport** ganhou os helpers `stampOutgoing`/`observeIncoming` (além de `get()`), para o
-  transporte carimbar/observar o relógio em **toda** mensagem sem conhecer a regra.
-  `compareEvents` define a ordem total (desempate por `nodeId`).
+- **Lamport** ganhou os helpers `stampOutgoing`/`observeIncoming` (além de `get()`), para
+  centralizar o carimbo/observação nas mensagens que carregam `lamport` e contabilizar
+  recebimentos WebSocket como eventos locais. `compareEvents` define a ordem total
+  (desempate por `nodeId`).
 - **Bully**: vence o maior id vivo; reentrante; re-eleição por timeout se o "maior" some
   após responder; timeouts e relógio `now` injetáveis (testes). Nó inalcançável conta como
   "não respondeu".
@@ -112,3 +119,21 @@ no boot (frente D, D9) consomem estas classes por callbacks — a Frente C não 
 **Correção registrada:** o início do dreno do `LeaderSerializer` é adiado por microtask
 (`queueMicrotask`) para que mutações enfileiradas no mesmo tick sejam ordenadas por Lamport
 antes de executar (sem isso, a primeira a chegar furava a fila). Bug pego por teste.
+
+## D12 — Motor puro, estado imutável e projeções separadas (Frente A)
+**Decisão:**
+- O motor não conhece gRPC, WebSocket, eleição ou Docker; recebe estado + ação e devolve
+  um novo estado.
+- O embaralhamento usa Fisher–Yates e aceita um `rng` injetável para testes determinísticos.
+- `Match.toGameState` separa estado público da mão privada do jogador.
+- O snapshot completo necessário à recuperação (`engine_state`) é montado pelo
+  `MatchService` e só circula entre servidores.
+- A partida usa o subconjunto de regras descrito em `04-regras-do-uno.md`; ao comprar por
+  opção, o turno passa sem oferecer uma segunda ação imediata.
+
+**Motivo:** pureza e imutabilidade tornam as regras reproduzíveis, simplificam testes e
+reduzem efeitos colaterais quando o mesmo estado é projetado ou replicado. Separar as
+projeções evita enviar mãos alheias ao navegador sem impedir recuperação por uma réplica.
+
+**Consequência:** rede e persistência não entram no pacote `game-engine`; adaptações de
+transporte ficam no `MatchService` e no orquestrador.

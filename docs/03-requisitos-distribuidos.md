@@ -1,7 +1,13 @@
 # 03 — Requisitos Distribuídos (como cada um aparece no Uno)
 
-Esta é a parte que a disciplina **mais avalia**. Cada requisito abaixo precisa estar
-implementado **manualmente** (o enunciado permite bibliotecas só para a comunicação).
+O enunciado da Entrega 1 exige ao menos dois itens. O projeto entrega três requisitos
+principais: **RPC**, **relógio lógico** e **eleição de líder**. O controle de concorrência
+foi implementado como complemento. Bibliotecas são usadas no transporte; Lamport, Bully,
+serialização, Ricart–Agrawala, heartbeat e replicação foram escritos pelo grupo.
+
+Além disso, a configuração padrão possui três nós (o mínimo do enunciado é dois). Operações
+de rede destinadas a vários pares são iniciadas em paralelo, enquanto mutações do estado
+são intencionalmente serializadas para preservar a partida.
 
 ---
 
@@ -22,10 +28,12 @@ tempo"; precisamos de uma **ordem total/causal** consistente entre os nós.
 **Como:** cada nó mantém um contador `L`.
 - Antes de enviar uma mensagem: `L = L + 1`, e envia `L` junto.
 - Ao receber mensagem com `Lm`: `L = max(L, Lm) + 1`.
-Cada evento de jogo (jogada, compra) carrega seu timestamp de Lamport; o líder usa isso
-para ordenar eventos de forma determinística (desempate por id do nó).
-**Implementar manualmente:** sim (contador + regra de max, sem lib).
-**Prova na demo:** logar o relógio crescendo de forma causal entre os nós.
+Ações encaminhadas, estados replicados e heartbeats carregam o timestamp de Lamport.
+Mensagens WebSocket, que não possuem timestamp externo, avançam o relógio como eventos
+locais. O líder usa o timestamp da ação na fila de mutações e `compareEvents` oferece
+ordenação por `(lamport, nodeId)`.
+**Implementação manual:** contador + regra de máximo, sem biblioteca.
+**Prova na demo:** logs com `L=` mostram o relógio crescendo de forma causal entre nós.
 
 ---
 
@@ -38,21 +46,26 @@ quem assume?
 - Quando um nó percebe que o líder caiu, manda `Election` para todos com id **maior**.
 - Se ninguém maior responde, ele se declara líder e manda `Coordinator` para todos.
 - Se alguém maior responde, ele espera esse assumir.
-**Alternativa:** algoritmo do **Anel**. Escolheremos um; registrar a escolha em `01-decisoes.md`.
+**Implementação manual:** `BullyElection`, com transporte injetado por callbacks e
+timeouts configuráveis.
 **Prova na demo:** derrubar o container do líder e ver outro nó assumir (logs + o jogo continua).
 
 ---
 
-## 4. Exclusão mútua distribuída (Entrega 1 — esticar) 🔶
+## 4. Controle de concorrência/exclusão mútua (Entrega 1 — complemento) ✅
 
 **Problema que resolve:** garantir que apenas **um** evento altere o estado da partida por vez
-(o "direito de jogar a vez" é uma seção crítica).
-**Como (opções):**
-- Simples: o **líder serializa** todas as mutações (naturalmente exclui mútua via fila única).
-- Clássico didático: **Ricart–Agrawala** ou token ring entre os nós.
-**Recomendação para o prazo:** começar com serialização no líder; se sobrar tempo, implementar
-Ricart–Agrawala para ter o algoritmo "manual" explícito e pontuar mais.
-**Prova na demo:** dois jogadores tentam jogar simultaneamente; só uma jogada é aceita por vez.
+(o “direito de jogar a vez” é a seção crítica).
+
+**Implementação usada no jogo:** `LeaderSerializer`, uma fila única no líder ordenada por
+Lamport. O líder é o único escritor e executa uma mutação por vez.
+
+**Implementação didática adicional:** `RicartAgrawala`, com REQUEST/REPLY, estados
+RELEASED/WANTED/HELD e adiamento por prioridade. Está isolada e coberta por testes, mas
+não faz parte do caminho do jogo, porque a topologia já usa líder autoritativo.
+
+**Prova:** testes de duas tarefas concorrentes e de prioridade; na demo, ações simultâneas
+são processadas uma a uma e somente a válida para o turno altera a partida.
 
 ---
 
@@ -72,9 +85,9 @@ Ricart–Agrawala para ter o algoritmo "manual" explícito e pontuar mais.
 
 **Problema que resolve:** se o líder cair, o estado da partida não pode se perder.
 **Como:** o líder replica o `GameState` para as réplicas a cada mutação (`ReplicateState`).
-- Modelo inicial: **replicação primário-backup** (líder = primário).
-- Esticar: garantir consistência com um mini **2PC** (prepare/commit) antes de confirmar a
-  jogada ao jogador — rende pontos extra e é um dos itens sugeridos pelo enunciado.
+- Modelo entregue: **replicação primário-backup** (líder = primário).
+- Réplicas rejeitam snapshots com Lamport menor e são ressincronizadas ao retornar.
+- **2PC não foi implementado**; permanece como possível evolução.
 **Prova na demo:** após a queda do líder, a réplica promovida continua a partida no ponto exato.
 
 ---
@@ -86,7 +99,7 @@ Ricart–Agrawala para ter o algoritmo "manual" explícito e pontuar mais.
 | Transporte gRPC | ✅ `@grpc/grpc-js` | — |
 | Transporte WebSocket | ✅ `ws` | — |
 | Relógio de Lamport | ❌ | ✅ |
-| Eleição (Bully/Anel) | ❌ | ✅ |
+| Eleição Bully | ❌ | ✅ |
 | Exclusão mútua | ❌ | ✅ |
 | Heartbeat / detecção de falha | ❌ (lógica à mão) | ✅ |
-| Replicação / 2PC | ❌ | ✅ |
+| Replicação primário-backup | ❌ | ✅ |

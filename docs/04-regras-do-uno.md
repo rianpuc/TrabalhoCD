@@ -1,4 +1,4 @@
-# 04 — Regras do Uno (escopo que vamos implementar)
+# 04 — Regras do Uno (escopo implementado)
 
 Objetivo: regras **suficientes para o jogo ser reconhecível e jogável**, sem consumir o tempo
 que deve ir para a parte distribuída.
@@ -26,15 +26,17 @@ que deve ir para a parte distribuída.
 Na sua vez, o jogador pode:
 1. **Jogar uma carta** que combine com o topo do descarte por **cor**, **número** ou **símbolo**;
    ou jogar um **coringa** a qualquer momento.
-2. Se não puder/quiser, **comprar 1 carta** do monte. Se a comprada for jogável, pode jogá-la.
+2. Se não puder/quiser, **comprar 1 carta** do monte. Na implementação entregue, a
+   compra encerra o turno mesmo que a carta comprada seja jogável.
 
-Aplicam-se os efeitos das cartas de ação (pular, inverter, +2, +4, escolher cor).
+Se houver uma compra pendente causada por `DRAW_TWO` ou `WILD_DRAW_FOUR`, o jogador
+precisa comprar 2 ou 4 cartas e perde a vez; não há empilhamento.
 
 ## "Uno!" e vitória
 
-- Ao ficar com **1 carta**, o jogador deve gritar **"Uno"** (ação `SayUno`).
-  - Regra opcional (esticar): quem esquece e é pego compra 2 cartas.
-- **Vence** quem ficar sem cartas primeiro. A partida pode terminar na primeira vitória.
+- Ao ficar com **1 carta**, o jogador pode registrar o aviso **"Uno"** pela ação `SayUno`.
+  O estado guarda esse aviso; a penalidade por esquecimento não faz parte do escopo.
+- **Vence** quem ficar sem cartas primeiro. A partida termina na primeira vitória.
 
 ## Fora de escopo (para o prazo)
 
@@ -42,8 +44,8 @@ Aplicam-se os efeitos das cartas de ação (pular, inverter, +2, +4, escolher co
 - Regras caseiras: empilhar +2/+4, jump-in, 0-troca-mãos, 7-troca, etc.
 - Desafio do +4 (verificar se o jogador podia ter jogado outra carta).
 
-> Estas exclusões são decisões conscientes de escopo. Se sobrar tempo, "empilhar +2" é a
-> extensão mais divertida e barata de adicionar.
+> Estas exclusões são decisões conscientes de escopo. Se o jogo for ampliado no futuro,
+> empilhar +2 é uma possível extensão.
 
 ## Estado que o motor de jogo expõe
 

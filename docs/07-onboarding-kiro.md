@@ -1,5 +1,9 @@
 # 07 — Onboarding do Kiro: "Quem é você?"
 
+> **Estado atual:** as quatro frentes já foram integradas à `main`. O fluxo abaixo
+> continua válido para manutenção: cada integrante cria uma branch nova e evita editar
+> arquivos de outra frente sem combinar com o responsável.
+
 ## Modus operandi (como cada integrante começa)
 
 1. **Clonar** o repositório.
