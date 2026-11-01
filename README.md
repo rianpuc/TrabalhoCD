@@ -1,55 +1,116 @@
-# Uno Distribuído — Trabalho Prático de Computação Distribuída
+# Uno Distribuído
 
-Sistema distribuído que implementa um jogo de **Uno multiplayer online** por turnos,
-usado como "palco" para demonstrar conceitos de computação distribuída:
-RPC (gRPC), relógios lógicos, eleição de líder, exclusão mútua distribuída,
-tratamento de falhas e replicação.
+Este é o nosso trabalho de Computação Distribuída: um Uno multiplayer online por
+turnos. O jogo é só o pretexto — o que a gente quis mostrar de verdade são os
+conceitos da matéria funcionando: RPC com gRPC, relógio lógico de Lamport, eleição
+de líder, exclusão mútua, tratamento de falha e replicação de estado.
 
-> **PUC Minas — Computação Distribuída — 2026.2 — Prof. Luigi D. C. Soares**
+A ideia central é que vários servidores (nós) seguram juntos o estado de uma
+partida. Um deles é o líder e manda na verdade do jogo; os outros são réplicas, que
+guardam uma cópia e assumem se o líder cair. O navegador é burro de propósito: só
+desenha a tela e manda as jogadas.
 
----
+> PUC Minas — Computação Distribuída — 2026.2 — Prof. Luigi D. C. Soares.
 
-## Para membros do grupo (comece por aqui)
+## O que você precisa
 
-Esta documentação existe para que **todos os 4 integrantes** entrem no contexto
-rapidamente e possam usar o **Kiro CLI** com a mesma base de entendimento.
+Só **Docker** e **Docker Compose**. Não precisa ter Node instalado na máquina —
+tudo roda em container.
 
-> **Começando a trabalhar com o Kiro?** O Kiro vai perguntar **"Quem é você?
-> (Rian / Gustavo / Tusca / Grilo)"** e te direcionar para a sua frente.
-> Detalhes em [`docs/07-onboarding-kiro.md`](docs/07-onboarding-kiro.md).
+## Como rodar
 
-## Início rápido (modus operandi)
+Clone o repositório e suba tudo com um comando:
 
 ```bash
 git clone <repo> && cd cd
-kiro-cli chat --agent uno    # carrega todo o contexto do projeto
-/onboarding                  # (dentro do Kiro) diz "Quem é você?" e assume sua frente
-# … Kiro cria a branch da sua frente e vocês trabalham nela …
+docker compose up --build
 ```
 
-Leia nesta ordem:
+Isso sobe três nós do jogo e o front web. Quando os logs pararem de rolar, está no
+ar:
 
-1. [`docs/00-visao-geral.md`](docs/00-visao-geral.md) — o que estamos construindo e por quê.
-2. [`docs/01-decisoes.md`](docs/01-decisoes.md) — decisões tomadas na etapa de discovery (ADR).
-3. [`docs/02-arquitetura.md`](docs/02-arquitetura.md) — quem fala com quem e quais mensagens trafegam.
-4. [`docs/03-requisitos-distribuidos.md`](docs/03-requisitos-distribuidos.md) — como cada requisito da matéria aparece no jogo.
-5. [`docs/04-regras-do-uno.md`](docs/04-regras-do-uno.md) — escopo das regras do Uno que vamos implementar.
-6. [`docs/05-plano-de-trabalho.md`](docs/05-plano-de-trabalho.md) — divisão de tarefas entre as 4 pessoas e cronograma de 2 dias.
-7. [`docs/06-glossario.md`](docs/06-glossario.md) — termos de sistemas distribuídos usados no projeto.
-8. [`docs/07-onboarding-kiro.md`](docs/07-onboarding-kiro.md) — "Quem é você?": cada integrante e sua frente.
+- Front: http://localhost:3000
+- Os três nós aceitam WebSocket em `ws://localhost:8080`, `:8081` e `:8082` (nós 1, 2 e 3).
 
-## Status
+Para derrubar tudo quando terminar:
 
-- [x] Discovery / alinhamento de tema
-- [ ] Entrega 1 — jogo via gRPC + 2 requisitos distribuídos + relatório (4 págs, template SBC)
-- [ ] Entrega 2 — tratamento de falhas + replicação/2PC + relatório (6 págs) + apresentação
+```bash
+docker compose down
+```
 
-## Stack
+## Como jogar
 
-| Camada | Tecnologia | Motivo |
+Abra **duas abas** em http://localhost:3000:
+
+1. Na primeira, coloque um nome (ex.: `alice`) e conecte em `ws://localhost:8080`.
+2. Na segunda, outro nome (ex.: `bob`) e conecte em `ws://localhost:8081`.
+
+A partida começa sozinha quando o segundo jogador entra. Cada aba vê só a própria
+mão. Clique numa carta jogável para jogar — se for um coringa, ele pergunta a cor.
+
+Repare que os dois jogadores estão em servidores diferentes e mesmo assim veem a
+mesma mesa: é o estado sendo coordenado e replicado entre os nós por baixo.
+
+## Ver a tolerância a falha
+
+Com a partida rolando, derrube o líder (no começo é sempre o nó 3, que vence a
+eleição):
+
+```bash
+docker compose stop node3
+```
+
+Em uns 3 segundos os outros nós percebem que o líder sumiu, elegem o nó 2 no lugar e
+a partida continua do ponto exato — mesmo topo de descarte, mesmas mãos. Dá para
+acompanhar tudo isso nos logs. Se quiser trazer o nó 3 de volta, ele volta como
+réplica sem bagunçar a partida:
+
+```bash
+docker compose start node3
+```
+
+## Rodar os testes
+
+Também via Docker. São duas suítes:
+
+```bash
+# motor do jogo (as regras do Uno) — 28 testes
+docker run --rm -v "$PWD":/app -w /app node:20-alpine \
+  node --test packages/game-engine/test
+
+# servidor (transporte, coordenação, resiliência) — 36 testes
+docker run --rm -v "$PWD":/app -w /app node:20-alpine \
+  sh -c "npm install && node --test packages/node-server/test"
+```
+
+## Como está organizado
+
+É um monorepo. Cada pasta é uma parte do sistema:
+
+| Pasta | O que tem dentro |
+|---|---|
+| `packages/game-engine/` | As regras do Uno, puras, sem saber que existe rede. |
+| `packages/node-server/` | O nó servidor: gRPC entre nós, WebSocket pro browser, coordenação e resiliência. |
+| `packages/web-client/` | O front — uma página que desenha o estado e manda jogadas. |
+| `packages/proto/` | O contrato gRPC (`uno.proto`) que os nós usam pra conversar. |
+
+Dentro do `node-server`, as responsabilidades ficam separadas: `grpc/` e `ws/`
+cuidam do transporte, `coordination/` tem Lamport, a eleição Bully e a exclusão
+mútua, e `resilience/` tem o heartbeat e a replicação. O `index.js` é só o maestro:
+monta as peças e liga uma na outra.
+
+## A stack e o porquê de cada escolha
+
+| Camada | O que usamos | Por quê |
 |---|---|---|
-| Backend (nós) | Node.js | Mesma linguagem do front; bom suporte a gRPC |
-| Comunicação entre nós | **gRPC** (`@grpc/grpc-js`) | Requisito da matéria (RPC) |
-| Comunicação browser ↔ backend | **WebSocket** | Evita proxy Envoy do gRPC-Web; simples pra demo |
-| Frontend | Node.js (web) | Visualização do jogo |
-| Orquestração | **Docker + Docker Compose** | Simular N nós na mesma máquina |
+| Backend (nós) | Node.js | Mesma linguagem do front, e o `@grpc/grpc-js` é maduro. |
+| Entre os nós | gRPC | É o requisito de RPC da matéria. |
+| Navegador ↔ nó | WebSocket | O browser não fala gRPC direto; isso evitaria ter que subir um proxy. |
+| Front | Node.js (HTTP estático) | Só pra servir a página. |
+| Rodar tudo | Docker Compose | Simula vários nós numa máquina só e facilita derrubar um pra testar falha. |
+
+## Mais detalhes
+
+Quem quiser entender as decisões e a implementação por dentro encontra isso na pasta
+[`docs/`](docs/), e o relatório da entrega está em
+[`sbc_template/main.tex`](sbc_template/main.tex).
