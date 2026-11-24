@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FailureDetector, StateReplicator } from '../src/resilience/replication.js';
+import { FailureDetector, PeerStatus } from '../src/resilience/failure-detector.js';
+import { StateReplicator, majority, comparePositions } from '../src/resilience/replication.js';
 import { LamportClock } from '../src/coordination/lamport.js';
 import { BullyElection } from '../src/coordination/election.js';
 
@@ -8,7 +9,9 @@ import { BullyElection } from '../src/coordination/election.js';
 function fakeNow(start = 0) {
   let t = start;
   const now = () => t;
-  now.advance = (ms) => { t += ms; };
+  now.advance = (ms) => {
+    t += ms;
+  };
   return now;
 }
 
@@ -44,7 +47,7 @@ test('detector: líder em silêncio além do timeout dispara onLeaderDown uma ve
     timeouts: { timeout: 100 },
     now,
   });
-  now.advance(50);
+  now.advance(40);
   await fd.beat();
   assert.deepEqual(downs, []); // ainda dentro do timeout
 
@@ -56,13 +59,58 @@ test('detector: líder em silêncio além do timeout dispara onLeaderDown uma ve
   assert.ok(fd.isAlive(2));
 });
 
+test('detector: passa por SUSPEITO antes de MORTO', async () => {
+  const now = fakeNow();
+  const events = [];
+  const fd = new FailureDetector({
+    nodeId: 1,
+    peerIds: [2],
+    transport: { sendHeartbeat: async () => false },
+    onPeerSuspect: (id) => events.push(['suspeito', id]),
+    onPeerDown: (id) => events.push(['morto', id]),
+    timeouts: { timeout: 100, suspect: 50 },
+    now,
+  });
+  now.advance(60);
+  await fd.beat();
+  assert.equal(fd.status(2), PeerStatus.SUSPECT);
+  assert.ok(fd.isAlive(2), 'suspeito ainda conta como vivo');
+  now.advance(60);
+  await fd.beat();
+  assert.equal(fd.status(2), PeerStatus.DEAD);
+  assert.deepEqual(events, [['suspeito', 2], ['morto', 2]]);
+});
+
+test('detector: peer travado (nunca responde) não congela a rodada de heartbeat', async () => {
+  const now = fakeNow();
+  const downs = [];
+  const fd = new FailureDetector({
+    nodeId: 1,
+    peerIds: [2, 3],
+    // 3 aceita a chamada mas nunca responde (ex.: docker pause / partição).
+    transport: { sendHeartbeat: (id) => (id === 3 ? new Promise(() => {}) : Promise.resolve(true)) },
+    getLeaderId: () => 3,
+    onLeaderDown: (id) => downs.push(id),
+    timeouts: { timeout: 100, rpc: 20 },
+    now,
+  });
+  now.advance(200);
+  await fd.beat(); // na Entrega 1 este await nunca terminava
+  assert.deepEqual(downs, [3]);
+  assert.ok(fd.isAlive(2));
+});
+
 test('detector: transporte que lança erro conta como falha', async () => {
   const now = fakeNow();
   const downs = [];
   const fd = new FailureDetector({
     nodeId: 1,
     peerIds: [2],
-    transport: { sendHeartbeat: async () => { throw new Error('UNAVAILABLE'); } },
+    transport: {
+      sendHeartbeat: async () => {
+        throw new Error('UNAVAILABLE');
+      },
+    },
     getLeaderId: () => 2,
     onLeaderDown: (id) => downs.push(id),
     timeouts: { timeout: 100 },
@@ -81,7 +129,9 @@ test('detector: o próprio líder não se dá como morto', async () => {
     peerIds: [1, 2],
     transport: { sendHeartbeat: async () => false },
     getLeaderId: () => 3,
-    onLeaderDown: () => { called = true; },
+    onLeaderDown: () => {
+      called = true;
+    },
     timeouts: { timeout: 100 },
     now,
   });
@@ -98,7 +148,7 @@ test('detector: heartbeat recebido reanima peer e atualiza Lamport', () => {
     nodeId: 1,
     peerIds: [2],
     getLeaderId: () => 2,
-    onPeerUp: (id) => ups.push(id),
+    onPeerUp: (id, prev) => ups.push([id, prev]),
     clock,
     timeouts: { timeout: 100 },
     now,
@@ -109,22 +159,28 @@ test('detector: heartbeat recebido reanima peer e atualiza Lamport', () => {
 
   assert.equal(fd.onHeartbeat({ nodeId: 2, isLeader: true, lamport: 10 }), true);
   assert.ok(fd.isAlive(2));
-  assert.deepEqual(ups, [2]);
+  assert.deepEqual(ups, [[2, PeerStatus.DEAD]]);
   assert.equal(clock.get(), 11);
 });
 
-test('detector: heartbeats enviados levam nodeId, isLeader e lamport', async () => {
+test('detector: heartbeats levam nodeId, isLeader, lamport e os campos extras (época, versão)', async () => {
   const sent = [];
   const clock = new LamportClock();
   const fd = new FailureDetector({
     nodeId: 3,
     peerIds: [1],
-    transport: { sendHeartbeat: async (id, msg) => { sent.push(msg); return true; } },
+    transport: {
+      sendHeartbeat: async (id, msg) => {
+        sent.push(msg);
+        return true;
+      },
+    },
     getLeaderId: () => 3,
+    buildHeartbeat: () => ({ term: 4, version: 17 }),
     clock,
   });
   await fd.beat();
-  assert.deepEqual(sent, [{ nodeId: 3, isLeader: true, lamport: 1 }]);
+  assert.deepEqual(sent, [{ nodeId: 3, isLeader: true, lamport: 1, term: 4, version: 17 }]);
 });
 
 test('detector + Bully: queda do líder elege o próximo maior id', async () => {
@@ -138,7 +194,7 @@ test('detector + Bully: queda do líder elege o próximo maior id', async () => 
     },
     timeouts: { election: 10 },
   });
-  election.onCoordinator(3);
+  election.onCoordinator(3, 1);
 
   const fd = new FailureDetector({
     nodeId: 2,
@@ -153,89 +209,216 @@ test('detector + Bully: queda do líder elege o próximo maior id', async () => 
   await fd.beat();
   await election._inflight;
   assert.equal(election.leaderId, 2);
+  assert.equal(election.term, 2, 'o novo líder inaugura uma época nova');
 });
 
 // =========================================================================
-// StateReplicator
+// StateReplicator — quórum, época/versão e recuperação
 // =========================================================================
 
-test('replicação: líder envia estado carimbado a todas as réplicas vivas', async () => {
+/** Réplica de teste: guarda o que recebe e responde como um nó de verdade. */
+function makeCluster(ids, { term = 1 } = {}) {
+  const nodes = new Map(ids.map((id) => [id, new StateReplicator({ nodeId: id, getTerm: () => term })]));
+  return nodes;
+}
+
+test('quórum: maioria de um cluster', () => {
+  assert.equal(majority(1), 1);
+  assert.equal(majority(3), 2);
+  assert.equal(majority(5), 3);
+  assert.ok(comparePositions({ term: 2, version: 1 }, { term: 1, version: 99 }) > 0, 'época pesa mais que versão');
+});
+
+test('replicação (quorum): commit confirmado pela maioria, carimbado com época e versão', async () => {
   const received = {};
-  const clock = new LamportClock(4);
   const rep = new StateReplicator({
     nodeId: 3,
     peerIds: [1, 2],
-    clock,
-    transport: { sendReplicate: async (id, s) => { received[id] = s; return true; } },
+    getTerm: () => 5,
+    transport: {
+      sendReplicate: async (id, s) => {
+        received[id] = s;
+        return { ok: true, term: 5 };
+      },
+    },
   });
-  const { acked, failed, state } = await rep.replicate({ match_id: 'm1', current_turn: 'p1' });
-  assert.deepEqual(acked.sort(), [1, 2]);
-  assert.deepEqual(failed, []);
-  assert.equal(state.lamport, 5);
-  assert.equal(state.leaderId, '3');
-  assert.deepEqual(received[1], state);
-  assert.deepEqual(rep.latest(), state);
+  const res = await rep.replicate({ matchId: 'm1', currentTurn: 'p1' });
+  assert.equal(res.ok, true);
+  assert.equal(res.state.term, 5);
+  assert.equal(res.state.version, 1);
+  assert.equal(res.state.leaderId, '3');
+  await res.done;
+  assert.deepEqual(received[1], res.state);
+  assert.deepEqual(rep.latest(), res.state);
 });
 
-test('replicação: réplica caída ou lenta entra em failed sem travar', async () => {
+test('replicação (quorum): basta a maioria; não espera a réplica lenta', async () => {
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    timeout: 1000,
+    transport: { sendReplicate: (id) => (id === 1 ? new Promise(() => {}) : Promise.resolve(true)) },
+  });
+  const t0 = Date.now();
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.acked, [2]);
+  assert.ok(Date.now() - t0 < 500, 'respondeu sem esperar o timeout da réplica 1');
+});
+
+test('replicação (quorum): sem maioria -> NO_QUORUM e o líder NÃO adota o estado', async () => {
   const rep = new StateReplicator({
     nodeId: 3,
     peerIds: [1, 2],
     timeout: 20,
-    transport: {
-      sendReplicate: (id) => (id === 1 ? new Promise(() => {}) : Promise.resolve(true)),
-    },
+    transport: { sendReplicate: async () => false },
   });
-  const { acked, failed } = await rep.replicate({ match_id: 'm1' });
-  assert.deepEqual(acked, [2]);
-  assert.deepEqual(failed, [1]);
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, false);
+  assert.match(res.message, /^NO_QUORUM/);
+  assert.equal(rep.latest(), null, 'commit não confirmado não vale');
+  // A versão nunca é reaproveitada, mesmo após falhar.
+  const again = await rep.replicate({ matchId: 'm1' });
+  assert.equal(again.state.version, 2);
 });
 
-test('replicação: peers mortos segundo o detector são pulados', async () => {
-  const sentTo = [];
+test('replicação (quorum): falha rápida quando nem há nós vivos suficientes', async () => {
+  const sent = [];
   const rep = new StateReplicator({
     nodeId: 3,
     peerIds: [1, 2],
-    isAlive: (id) => id !== 1,
-    transport: { sendReplicate: async (id) => { sentTo.push(id); return true; } },
+    isAlive: () => false,
+    transport: {
+      sendReplicate: async (id) => {
+        sent.push(id);
+        return true;
+      },
+    },
   });
-  await rep.replicate({ match_id: 'm1' });
-  assert.deepEqual(sentTo, [2]);
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, false);
+  assert.match(res.message, /NO_QUORUM/);
+  assert.deepEqual(sent, [], 'nada é enviado se o commit não pode valer');
+  assert.ok(rep.isBehind(1) && rep.isBehind(2));
 });
 
-test('replicação: réplica aplica estado novo e descarta obsoleto', () => {
+test('replicação (async): responde na hora, sem esperar nenhuma réplica', async () => {
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    mode: 'async',
+    transport: { sendReplicate: () => new Promise(() => {}) },
+    timeout: 50,
+  });
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, true);
+  assert.equal(res.needed, 0);
+});
+
+test('replicação (all): uma réplica fora já impede o commit', async () => {
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    mode: 'all',
+    isAlive: (id) => id !== 1,
+    transport: { sendReplicate: async () => true },
+  });
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, false);
+});
+
+test('replicação: réplica aceita posição maior, ignora repetida e recusa a antiga', () => {
   const applied = [];
-  const clock = new LamportClock();
-  const rep = new StateReplicator({ nodeId: 1, clock, onApply: (s) => applied.push(s.lamport) });
-
-  assert.equal(rep.onReplicateState({ match_id: 'm1', lamport: 5 }).ok, true);
-  assert.equal(rep.onReplicateState({ match_id: 'm1', lamport: 3 }).ok, false);
-  assert.equal(rep.onReplicateState({ match_id: 'm1', lamport: 8 }).ok, true);
-  assert.deepEqual(applied, [5, 8]);
-  assert.equal(rep.latest().lamport, 8);
-  assert.equal(clock.get(), 9);
+  const rep = new StateReplicator({ nodeId: 1, getTerm: () => 1, onApply: (s) => applied.push(s.version) });
+  assert.equal(rep.onReplicateState({ term: 1, version: 5 }).ok, true);
+  assert.equal(rep.onReplicateState({ term: 1, version: 5 }).ok, true, 'reenvio é idempotente');
+  assert.equal(rep.onReplicateState({ term: 1, version: 3 }).ok, false);
+  assert.equal(rep.onReplicateState({ term: 2, version: 1 }).ok, true, 'época nova vence versão maior');
+  assert.deepEqual(applied, [5, 1]);
+  assert.deepEqual(rep.position(), { term: 2, version: 1 });
 });
 
-test('replicação: réplica promovida continua do ponto exato e não regride', async () => {
-  // nó 2 é réplica; recebe estado do líder 3 e depois vira líder.
-  const clock = new LamportClock();
-  const sent = [];
+test('replicação: réplica recusa estado de um líder de época antiga (fencing)', () => {
+  let term = 3;
+  const rep = new StateReplicator({ nodeId: 1, getTerm: () => term });
+  const ack = rep.onReplicateState({ term: 2, version: 50, leaderId: '3' });
+  assert.equal(ack.ok, false);
+  assert.match(ack.message, /^STALE_TERM/);
+  assert.equal(ack.term, 3, 'a resposta conta ao líder antigo qual é a época atual');
+  assert.equal(rep.latest(), null);
+});
+
+test('replicação: líder que recebe resposta com época maior é avisado (onHigherTerm)', async () => {
+  const seen = [];
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    getTerm: () => 1,
+    onHigherTerm: (t, from) => seen.push([t, from]),
+    transport: { sendReplicate: async (id) => ({ ok: false, message: 'STALE_TERM', term: id === 1 ? 4 : 1 }) },
+  });
+  const res = await rep.replicate({ matchId: 'm1' });
+  assert.equal(res.ok, false);
+  assert.deepEqual(seen, [[4, 1]]);
+});
+
+test('recuperação: novo líder adota a cópia mais nova entre as réplicas', async () => {
+  const applied = [];
+  const copies = {
+    1: { term: 1, version: 41, engineState: '{"x":41}' },
+    3: { term: 1, version: 40, engineState: '{"x":40}' },
+  };
+  let term = 1;
   const rep = new StateReplicator({
     nodeId: 2,
     peerIds: [1, 3],
-    clock,
-    isAlive: (id) => id !== 3,
-    transport: { sendReplicate: async (id, s) => { sent.push([id, s]); return true; } },
+    getTerm: () => term,
+    onApply: (s, origin) => applied.push([s.version, origin]),
+    transport: { fetchState: async (id) => copies[id] },
   });
-  rep.onReplicateState({ match_id: 'm1', current_turn: 'p2', lamport: 20, leaderId: '3' });
+  rep.onReplicateState({ term: 1, version: 40, engineState: '{"x":40}' }); // a cópia dele (época 1)
+  applied.length = 0;
+  term = 2; // venceu a eleição: época 2
 
-  const resumed = rep.latest();
-  assert.equal(resumed.current_turn, 'p2');
+  const r = await rep.recover();
+  assert.equal(r.ok, true);
+  assert.equal(r.adopted, true);
+  assert.equal(r.from, 1);
+  assert.deepEqual(r.position, { term: 1, version: 41 });
+  assert.deepEqual(applied, [[41, 'recover']]);
+  assert.deepEqual(r.behind, [3]);
+  // O próximo commit continua da versão adotada, com a época nova.
+  const res = await rep.replicate({ matchId: 'm1' }, { term: 2 });
+  assert.equal(res.state.version, 42);
+  assert.equal(res.state.term, 2);
+});
 
-  const { state } = await rep.replicate({ ...resumed, current_turn: 'p3' });
-  assert.ok(state.lamport > 20); // novos estados sempre vencem os antigos
-  assert.equal(state.leaderId, '2');
-  assert.deepEqual(sent.map(([id]) => id), [1]);
+test('recuperação: sem resposta da maioria não pode garantir a última jogada', async () => {
+  const rep = new StateReplicator({
+    nodeId: 2,
+    peerIds: [1, 3],
+    getTerm: () => 2,
+    timeout: 20,
+    transport: { fetchState: () => new Promise(() => {}) },
+  });
+  const r = await rep.recover();
+  assert.equal(r.ok, false);
+  assert.equal(r.responders, 1);
+  assert.equal(r.needed, 2);
+});
+
+test('recuperação: se alguém já está numa época maior, este líder desiste', async () => {
+  const seen = [];
+  const rep = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    getTerm: () => 2,
+    onHigherTerm: (t) => seen.push(t),
+    transport: { fetchState: async (id) => ({ term: id === 1 ? 5 : 2, version: 1, engineState: '{}' }) },
+  });
+  const r = await rep.recover();
+  assert.equal(r.stale, true);
+  assert.deepEqual(seen, [5]);
 });
 
 test('replicação: réplica que falhou fica para trás e é ressincronizada', async () => {
@@ -243,25 +426,46 @@ test('replicação: réplica que falhou fica para trás e é ressincronizada', a
   const got = [];
   const rep = new StateReplicator({
     nodeId: 3,
-    peerIds: [1],
-    transport: { sendReplicate: async (id, s) => { if (!up) return false; got.push(s.matchId); return true; } },
+    peerIds: [1, 2],
+    transport: {
+      sendReplicate: async (id, s) => {
+        if (id === 1 && !up) return false;
+        if (id === 1) got.push(s.version);
+        return true;
+      },
+    },
   });
-  await rep.replicate({ matchId: 'm1' });
+  const res = await rep.replicate({ matchId: 'm1' });
+  await res.done;
   assert.ok(rep.isBehind(1));
 
   up = true; // nó 1 voltou
   assert.equal(await rep.syncPeer(1), true);
   assert.ok(!rep.isBehind(1));
-  assert.deepEqual(got, ['m1']);
+  assert.deepEqual(got, [1]);
 });
 
-test('replicação: peer morto (isAlive=false) é marcado como para trás', async () => {
-  const rep = new StateReplicator({
-    nodeId: 3,
-    peerIds: [1],
-    isAlive: () => false,
-    transport: { sendReplicate: async () => true },
-  });
+test('replicação: heartbeat com versão atrasada marca a réplica como para trás', async () => {
+  const rep = new StateReplicator({ nodeId: 3, peerIds: [1, 2], transport: { sendReplicate: async () => true } });
   await rep.replicate({ matchId: 'm1' });
+  await rep.replicate({ matchId: 'm1' });
+  rep.noteReplicaVersion(1, 1);
+  rep.noteReplicaVersion(2, 2);
   assert.ok(rep.isBehind(1));
+  assert.ok(!rep.isBehind(2));
+});
+
+test('replicação: três réplicas reais convergem para a mesma posição', async () => {
+  const cluster = makeCluster([1, 2], { term: 1 });
+  const leader = new StateReplicator({
+    nodeId: 3,
+    peerIds: [1, 2],
+    getTerm: () => 1,
+    transport: { sendReplicate: async (id, s) => cluster.get(id).onReplicateState(s) },
+  });
+  for (let i = 0; i < 5; i++) {
+    const res = await leader.replicate({ matchId: 'm1', n: i });
+    await res.done;
+  }
+  for (const r of cluster.values()) assert.deepEqual(r.position(), { term: 1, version: 5 });
 });
