@@ -4,11 +4,15 @@ package uno;
 
 // Serviço gRPC exposto por cada nó (servidor). É a comunicação servidor <->
 // servidor; o browser não fala gRPC (usa WebSocket).
+//
+// Entrega 2: todas as mudanças são ADITIVAS (campos novos com números novos e
+// uma RPC nova). Um nó da Entrega 1 continua entendendo as mensagens; os
+// campos que ele não conhece são ignorados.
 service UnoNode {
   // ---- Jogo ----
   // Réplica encaminha uma ação de jogador ao líder.
   rpc ForwardAction (ActionRequest) returns (Ack);
-  // Líder replica o novo estado para as réplicas (primário-backup).
+  // Líder replica o novo estado para as réplicas (primário-backup com quórum).
   rpc ReplicateState (GameState) returns (Ack);
 
   // ---- Eleição de líder (Bully) ----
@@ -17,6 +21,11 @@ service UnoNode {
 
   // ---- Detecção de falha ----
   rpc Heartbeat (HeartbeatMsg) returns (Ack);      // "estou vivo"
+
+  // ---- Controle de réplicas (Entrega 2) ----
+  // Novo líder pergunta a cada nó qual a cópia mais recente que ele tem, para
+  // assumir a partir da maior (época, versão) antes de aceitar jogadas.
+  rpc FetchState (StateQuery) returns (GameState);
 }
 
 enum ActionType {
@@ -47,6 +56,10 @@ message ActionRequest {
   Card card = 4;            // usado em PLAY_CARD
   Color chosen_color = 5;   // usado ao jogar coringa
   uint64 lamport = 6;       // relógio lógico do remetente
+  // Entrega 2: id único da ação ("nó.boot.seq"). Permite reenviar a mesma
+  // ação após uma falha sem aplicá-la duas vezes (idempotência).
+  string action_id = 7;
+  uint32 origin_node = 8;   // nó que recebeu a ação do browser
 }
 
 message PlayerView {
@@ -63,16 +76,35 @@ message GameState {
   bool clockwise = 6;           // sentido de rotação
   uint32 draw_pile_size = 7;    // nº de cartas no monte
   string winner = 8;            // vazio enquanto não há vencedor
-  uint64 lamport = 9;           // relógio lógico do estado
-  string leader_id = 10;        // nó líder atual
-  // Estado COMPLETO do motor (mãos, monte, roster) serializado em JSON.
-  // Só trafega entre nós (ReplicateState) para a réplica promovida poder
-  // continuar a partida no ponto exato. Nunca é enviado ao browser.
+  uint64 lamport = 9;           // relógio lógico do envio
+  string leader_id = 10;        // nó líder que produziu este estado
+  // Estado COMPLETO do motor (mãos, monte, roster, ações aplicadas) em JSON.
+  // Só trafega entre nós (ReplicateState/FetchState) para a réplica promovida
+  // poder continuar a partida no ponto exato. Nunca é enviado ao browser.
   string engine_state = 11;
+  // Entrega 2: posição do estado na história replicada. A ordem entre duas
+  // cópias é (term, version) lexicográfica.
+  uint64 term = 12;             // época do líder que gravou o estado
+  uint64 version = 13;          // nº de commits; cresce a cada mutação
 }
 
-message ElectionMsg    { uint32 node_id = 1; }
-message CoordinatorMsg { uint32 node_id = 1; }
-message HeartbeatMsg   { uint32 node_id = 1; bool is_leader = 2; uint64 lamport = 3; }
+// term = época conhecida pelo remetente (Entrega 2). Serve para recusar
+// mensagens de um líder antigo ("fencing").
+message ElectionMsg    { uint32 node_id = 1; uint64 term = 2; }
+message CoordinatorMsg { uint32 node_id = 1; uint64 term = 2; }
+message HeartbeatMsg   {
+  uint32 node_id = 1;
+  bool is_leader = 2;
+  uint64 lamport = 3;
+  uint64 term = 4;      // época conhecida pelo remetente
+  uint64 version = 5;   // versão da cópia do remetente (líder detecta réplica atrasada)
+}
 
-message Ack { bool ok = 1; string message = 2; }
+message StateQuery { uint32 node_id = 1; uint64 term = 2; uint64 lamport = 3; }
+
+message Ack {
+  bool ok = 1;
+  string message = 2;
+  uint64 lamport = 3;   // Entrega 2: a resposta também carrega Lamport
+  uint64 term = 4;      // época de quem respondeu (um líder antigo descobre que caducou)
+}
