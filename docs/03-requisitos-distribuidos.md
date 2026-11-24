@@ -71,24 +71,58 @@ são processadas uma a uma e somente a válida para o turno altera a partida.
 
 ## 5. Tratamento de falhas (Entrega 2 — OBRIGATÓRIO) ✅
 
-**Como:**
-- **Detecção:** heartbeats periódicos via gRPC (`Heartbeat`). Se o líder não responde em T, é
-  considerado morto.
-- **Recuperação:** dispara **eleição** (item 3); novo líder restaura a partida a partir do
-  estado **replicado** (item 6) e os clientes reconectam.
-- **Reintegração:** nó que volta entra como réplica e recebe o estado atual.
-**Prova na demo:** `docker stop` no líder durante uma partida → novo líder → partida segue.
+Arquivos: `resilience/failure-detector.js`, `resilience/retry.js`, `grpc/server.js`,
+`coordination/election.js`, `index.js` (ligação), `web-client/public/app.js`.
+
+| Falha | Como é detectada | Como o sistema se recupera |
+|---|---|---|
+| **Queda de nó** (`kill -9`) | heartbeat a cada 1 s; 3 s sem contato → MORTO (antes, a 1,5 s, vira SUSPEITO) | se era o líder: eleição Bully, nova época, recuperação do estado; se era réplica: o líder a marca "para trás" e ressincroniza quando volta |
+| **Nó travado / partição** (conexão aberta, sem resposta) | **prazo (deadline)** em toda chamada gRPC; o heartbeat tem prazo próprio e não bloqueia a rodada | igual à queda; ao voltar, o nó vê época maior e se rebaixa |
+| **Falha ao encaminhar jogada** (líder caiu no meio) | erro gRPC `UNAVAILABLE`/`DEADLINE_EXCEEDED` ou Ack `NOT_LEADER`/`NO_LEADER`/`NO_QUORUM` | **retry com backoff exponencial** (250 ms → 2 s, 8×) procurando o líder a cada tentativa; `actionId` impede aplicar duas vezes |
+| **Navegador conectado a um nó que caiu** | WebSocket fecha | o front tenta os outros nós com backoff e refaz `JoinMatch` |
+| **Nó que volta** | heartbeat volta a responder | entra como réplica (descobre o líder pelo Ack), recebe a cópia atual (`syncPeer`) |
+
+**Logs:** cada linha mostra hora com ms, nó, Lamport e época, e uma etiqueta
+(`[FALHA]`, `[SUSPEITA]`, `[ELEIÇÃO]`, `[RECUPERAÇÃO]`, `[RETRY]`, `[QUÓRUM]`, `[RÉPLICA]`).
+
+**Prova:** `npm run demo` (`kill 3`, `freeze 3`) ou `docker compose kill -s SIGKILL node3`;
+medições em `experiments/run-failover.js`; teste automatizado `cluster.integration.test.js`.
 
 ---
 
-## 6. Replicação de estado (Entrega 2 — escolhido) ✅
+## 6. Controle de réplicas (Entrega 2 — expansão escolhida) ✅
 
-**Problema que resolve:** se o líder cair, o estado da partida não pode se perder.
-**Como:** o líder replica o `GameState` para as réplicas a cada mutação (`ReplicateState`).
-- Modelo entregue: **replicação primário-backup** (líder = primário).
-- Réplicas rejeitam snapshots com Lamport menor e são ressincronizadas ao retornar.
-- **2PC não foi implementado**; permanece como possível evolução.
-**Prova na demo:** após a queda do líder, a réplica promovida continua a partida no ponto exato.
+Arquivo: `resilience/replication.js` (`StateReplicator`).
+
+**Problema que resolve:** (1) jogada confirmada ao jogador não pode se perder se o líder cair;
+(2) o Bully elege o maior id vivo, que pode não ter a cópia mais nova; (3) um líder antigo que
+volta não pode sobrescrever a partida.
+
+**Como:**
+- **Posição (época, versão)** em todo estado. Réplica só troca a cópia por outra de posição
+  maior e recusa estado de época menor que a conhecida (`STALE_TERM`).
+- **Commit por quórum:** o líder calcula o novo estado, envia `ReplicateState` às réplicas e só
+  confirma ao jogador quando a maioria (ele + 1, com N = 3) guardou. Sem maioria em 1 s → o
+  estado é descartado e o jogador recebe `NO_QUORUM` (o retry tenta de novo).
+- **Recuperação do novo líder:** `FetchState` na maioria dos nós; adota a cópia de maior
+  posição; regrava com a época nova; só então aceita jogadas.
+- **Por que funciona:** toda jogada confirmada está numa maioria; o novo líder ouve uma
+  maioria; duas maiorias sempre têm um nó em comum.
+- Modos para comparação: `async` (Entrega 1, sem garantia) e `all` (todos confirmam).
+
+**2PC não foi implementado** (há um único escritor; ver D13 em `01-decisoes.md`).
+
+**Prova:** cenários `lost-write` e `leader-freeze` de `experiments/run-failover.js`
+comparam `async` × `quorum`.
+
+---
+
+## 7. Análise de desempenho (Entrega 2 — complemento experimental)
+
+`experiments/run-benchmark.js`: 1 nó (centralizado) × 3 nós em `async`/`quorum`/`all`, com e
+sem atraso de rede. Mede vazão, latência p50/p95/p99 e a diferença entre falar com o líder
+ou com uma réplica. Num primário-backup não há speedup: o experimento mede o **custo** da
+disponibilidade.
 
 ---
 
@@ -99,7 +133,9 @@ são processadas uma a uma e somente a válida para o turno altera a partida.
 | Transporte gRPC | ✅ `@grpc/grpc-js` | — |
 | Transporte WebSocket | ✅ `ws` | — |
 | Relógio de Lamport | ❌ | ✅ |
-| Eleição Bully | ❌ | ✅ |
+| Eleição Bully (com época) | ❌ | ✅ |
 | Exclusão mútua | ❌ | ✅ |
-| Heartbeat / detecção de falha | ❌ (lógica à mão) | ✅ |
-| Replicação primário-backup | ❌ | ✅ |
+| Heartbeat / detecção de falha (VIVO/SUSPEITO/MORTO) | ❌ (lógica à mão) | ✅ |
+| Retry com backoff + idempotência | ❌ | ✅ |
+| Replicação com quórum, época e recuperação | ❌ | ✅ |
+| Proxy de injeção de falhas (experimentos) | ❌ (só `net` do Node) | ✅ |

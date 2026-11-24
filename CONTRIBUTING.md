@@ -29,12 +29,13 @@ git push -u origin feat/<sua-frente>
 ## Rodar localmente
 
 ```bash
+npm ci                           # dependências (uma vez)
+npm run demo                     # 3 nós + front como processos locais, com comandos de falha
+npm test                         # todos os testes (motor, servidor, integração)
+
 # tudo (3 nós + front) via Docker
 docker compose up --build        # ou: npm run up
 # front em http://localhost:3000 ; nós em WS 8080/8081/8082
-
-# só os testes do motor de jogo
-docker run --rm -v "$PWD":/app -w /app node:20-alpine node --test packages/game-engine/test
 ```
 
 ## Contratos congelados (não mudar sozinho)
