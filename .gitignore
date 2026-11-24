@@ -20,3 +20,6 @@ coverage/
 
 # PDFs locais/gerados (o enunciado já rastreado não é afetado)
 *.pdf
+
+# logs brutos dos experimentos (os resultados .json/.md são versionados)
+experiments/results/logs/

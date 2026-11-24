@@ -1,0 +1,763 @@
+{
+  "meta": {
+    "date": "2026-11-24T17:00:12.910Z",
+    "node": "v22.13.1",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12400F",
+    "cores": 12,
+    "platform": "win32 10.0.26300",
+    "runs": 10,
+    "config": {
+      "heartbeatIntervalMs": 1000,
+      "heartbeatTimeoutMs": 3000,
+      "electionTimeoutMs": 1500,
+      "replicationTimeoutMs": 1000,
+      "retry": "8x, 250ms..2000ms, equal jitter"
+    }
+  },
+  "scenarios": {
+    "leader-kill": [
+      {
+        "detectMs": 3947,
+        "electedMs": 3948,
+        "recoveredMs": 3953,
+        "recoveryPhaseMs": 5,
+        "firstOkMs": 5295,
+        "retries": 6,
+        "ackedBeforeKill": 7,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v17 T2/v17",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3965,
+        "electedMs": 3966,
+        "recoveredMs": 3970,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 4105,
+        "retries": 10,
+        "ackedBeforeKill": 8,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v22 T2/v22",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3983,
+        "electedMs": 3984,
+        "recoveredMs": 3988,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 4467,
+        "retries": 5,
+        "ackedBeforeKill": 7,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v30 T2/v30",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3924,
+        "electedMs": 3924,
+        "recoveredMs": 3928,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": null,
+        "retries": 0,
+        "ackedBeforeKill": 13,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v17 T2/v17",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3948,
+        "electedMs": 3949,
+        "recoveredMs": 3953,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 4307,
+        "retries": 10,
+        "ackedBeforeKill": 7,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v23 T2/v23",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3986,
+        "electedMs": 3987,
+        "recoveredMs": 3991,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 1,
+        "retries": 5,
+        "ackedBeforeKill": 6,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v25 T2/v25",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3937,
+        "electedMs": 3937,
+        "recoveredMs": 3942,
+        "recoveryPhaseMs": 5,
+        "firstOkMs": 4870,
+        "retries": 11,
+        "ackedBeforeKill": 14,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v27 T2/v27",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3958,
+        "electedMs": 3960,
+        "recoveredMs": 3964,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 1,
+        "retries": 5,
+        "ackedBeforeKill": 7,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v22 T2/v22",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3989,
+        "electedMs": 3991,
+        "recoveredMs": 3996,
+        "recoveryPhaseMs": 4,
+        "firstOkMs": 4106,
+        "retries": 5,
+        "ackedBeforeKill": 8,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v15 T2/v15",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      },
+      {
+        "detectMs": 3979,
+        "electedMs": 3980,
+        "recoveredMs": 3986,
+        "recoveryPhaseMs": 6,
+        "firstOkMs": 4603,
+        "retries": 5,
+        "ackedBeforeKill": 7,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T2/v25 T2/v25",
+        "oldLeader": 3,
+        "newLeader": 2,
+        "term": "1->2"
+      }
+    ],
+    "replica-kill": [
+      {
+        "detectMs": 2943,
+        "clientReconnectMs": 111,
+        "firstOkMs": 116,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v45 T1/v45"
+      },
+      {
+        "detectMs": 2970,
+        "clientReconnectMs": 125,
+        "firstOkMs": 130,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v38 T1/v38"
+      },
+      {
+        "detectMs": 2958,
+        "clientReconnectMs": 112,
+        "firstOkMs": 116,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v26 T1/v26"
+      },
+      {
+        "detectMs": 2956,
+        "clientReconnectMs": 108,
+        "firstOkMs": 114,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v33 T1/v33"
+      },
+      {
+        "detectMs": 2941,
+        "clientReconnectMs": 116,
+        "firstOkMs": 120,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v32 T1/v32"
+      },
+      {
+        "detectMs": 2954,
+        "clientReconnectMs": 118,
+        "firstOkMs": 122,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v79 T1/v79"
+      },
+      {
+        "detectMs": 2957,
+        "clientReconnectMs": 112,
+        "firstOkMs": 116,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v15 T1/v15"
+      },
+      {
+        "detectMs": 2952,
+        "clientReconnectMs": 123,
+        "firstOkMs": 130,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v23 T1/v23"
+      },
+      {
+        "detectMs": 2957,
+        "clientReconnectMs": 119,
+        "firstOkMs": 123,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 1,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v60 T1/v60"
+      },
+      {
+        "detectMs": 2965,
+        "clientReconnectMs": 110,
+        "firstOkMs": 115,
+        "newElections": 0,
+        "lostAcked": 0,
+        "interrupted": 0,
+        "gaveUp": 0,
+        "consistent": true,
+        "positions": "T1/v61 T1/v61"
+      }
+    ],
+    "leader-restart": [
+      {
+        "rejoinAsReplicaMs": 712,
+        "resyncMs": 785,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v18 T2/v18 T2/v18",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1229,
+        "resyncMs": 1299,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v93 T2/v93 T2/v93",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1287,
+        "resyncMs": 1300,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v92 T2/v92 T2/v92",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1263,
+        "resyncMs": 1345,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v35 T2/v35 T2/v35",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1277,
+        "resyncMs": 1285,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v32 T2/v32 T2/v32",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1264,
+        "resyncMs": 1270,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v37 T2/v37 T2/v37",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1323,
+        "resyncMs": 1329,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v20 T2/v20 T2/v20",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1263,
+        "resyncMs": 1271,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v89 T2/v89 T2/v89",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1265,
+        "resyncMs": 1274,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v34 T2/v34 T2/v34",
+        "gaveUp": 0
+      },
+      {
+        "rejoinAsReplicaMs": 1119,
+        "resyncMs": 1192,
+        "oldLeaderTookOver": false,
+        "leaderUnchanged": true,
+        "consistent": true,
+        "positions": "T2/v13 T2/v13 T2/v13",
+        "gaveUp": 0
+      }
+    ],
+    "leader-freeze (quorum)": [
+      {
+        "detectMs": 3464,
+        "electedMs": 4473,
+        "recoveredMs": 4489,
+        "oldLeaderStepDownMs": 7,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v28 T2/v28 T2/v28"
+      },
+      {
+        "detectMs": 3457,
+        "electedMs": 4461,
+        "recoveredMs": 4472,
+        "oldLeaderStepDownMs": 9,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v38 T2/v38 T2/v38"
+      },
+      {
+        "detectMs": 3469,
+        "electedMs": 4476,
+        "recoveredMs": 4481,
+        "oldLeaderStepDownMs": 11,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v18 T2/v18 T2/v18"
+      },
+      {
+        "detectMs": 3474,
+        "electedMs": 4482,
+        "recoveredMs": 4492,
+        "oldLeaderStepDownMs": 8,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v26 T2/v26 T2/v26"
+      },
+      {
+        "detectMs": 3482,
+        "electedMs": 4496,
+        "recoveredMs": 4504,
+        "oldLeaderStepDownMs": 7,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v57 T2/v57 T2/v57"
+      },
+      {
+        "detectMs": 3452,
+        "electedMs": 4463,
+        "recoveredMs": 4472,
+        "oldLeaderStepDownMs": 4,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v32 T2/v32 T2/v32"
+      },
+      {
+        "detectMs": 3463,
+        "electedMs": 4477,
+        "recoveredMs": 4486,
+        "oldLeaderStepDownMs": 4,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v69 T2/v69 T2/v69"
+      },
+      {
+        "detectMs": 3477,
+        "electedMs": 4490,
+        "recoveredMs": 4496,
+        "oldLeaderStepDownMs": 11,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v95 T2/v95 T2/v95"
+      },
+      {
+        "detectMs": 3421,
+        "electedMs": 4439,
+        "recoveredMs": 4450,
+        "oldLeaderStepDownMs": 7,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v56 T2/v56 T2/v56"
+      },
+      {
+        "detectMs": 3462,
+        "electedMs": 4473,
+        "recoveredMs": 4483,
+        "oldLeaderStepDownMs": 9,
+        "minorityRequests": 1,
+        "minorityAckedDuringPartition": 0,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 0,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v77 T2/v77 T2/v77"
+      }
+    ],
+    "leader-freeze (async)": [
+      {
+        "detectMs": 3482,
+        "electedMs": 4490,
+        "recoveredMs": 4500,
+        "oldLeaderStepDownMs": 10,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 37,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v18 T2/v18 T2/v18"
+      },
+      {
+        "detectMs": 3478,
+        "electedMs": 4486,
+        "recoveredMs": 4493,
+        "oldLeaderStepDownMs": 4,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 37,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v21 T2/v21 T2/v21"
+      },
+      {
+        "detectMs": 3461,
+        "electedMs": 4477,
+        "recoveredMs": 4486,
+        "oldLeaderStepDownMs": 8,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 37,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v84 T2/v84 T2/v84"
+      },
+      {
+        "detectMs": 3478,
+        "electedMs": 4486,
+        "recoveredMs": 4492,
+        "oldLeaderStepDownMs": 8,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 36,
+        "minorityAckedAfterHeal": 1,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v26 T2/v26 T2/v26"
+      },
+      {
+        "detectMs": 3463,
+        "electedMs": 4468,
+        "recoveredMs": 4472,
+        "oldLeaderStepDownMs": 5,
+        "minorityRequests": 36,
+        "minorityAckedDuringPartition": 36,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 36,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v42 T2/v42 T2/v42"
+      },
+      {
+        "detectMs": 3484,
+        "electedMs": 4496,
+        "recoveredMs": 4500,
+        "oldLeaderStepDownMs": 11,
+        "minorityRequests": 36,
+        "minorityAckedDuringPartition": 36,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 36,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v24 T2/v24 T2/v24"
+      },
+      {
+        "detectMs": 3485,
+        "electedMs": 4498,
+        "recoveredMs": 4502,
+        "oldLeaderStepDownMs": 5,
+        "minorityRequests": 36,
+        "minorityAckedDuringPartition": 36,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 36,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v21 T2/v21 T2/v21"
+      },
+      {
+        "detectMs": 3458,
+        "electedMs": 4469,
+        "recoveredMs": 4479,
+        "oldLeaderStepDownMs": 7,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 36,
+        "minorityAckedAfterHeal": 1,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v18 T2/v18 T2/v18"
+      },
+      {
+        "detectMs": 3458,
+        "electedMs": 4461,
+        "recoveredMs": 4465,
+        "oldLeaderStepDownMs": 9,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 37,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v40 T2/v40 T2/v40"
+      },
+      {
+        "detectMs": 3466,
+        "electedMs": 4471,
+        "recoveredMs": 4477,
+        "oldLeaderStepDownMs": 6,
+        "minorityRequests": 37,
+        "minorityAckedDuringPartition": 37,
+        "minorityAckedAfterHeal": 0,
+        "minorityAckedLost": 37,
+        "singleLeader": true,
+        "consistent": true,
+        "positions": "T2/v22 T2/v22 T2/v22"
+      }
+    ],
+    "lost-write (quorum)": [
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      },
+      {
+        "ackedToClient": false,
+        "clientOutcome": "sem resposta (não confirmada)",
+        "lostAcked": 0
+      }
+    ],
+    "lost-write (async)": [
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      },
+      {
+        "ackedToClient": true,
+        "clientOutcome": "confirmada",
+        "lostAcked": 1
+      }
+    ]
+  }
+}

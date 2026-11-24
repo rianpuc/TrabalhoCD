@@ -1,0 +1,6 @@
+{
+  "name": "uno-experiments",
+  "private": true,
+  "type": "module",
+  "description": "Experimentos de falha e desempenho da Entrega 2 (rodam com o Node do repositório)"
+}

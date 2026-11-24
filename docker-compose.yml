@@ -1,5 +1,22 @@
-# Orquestração — frente P4. Sobe 3 nós + o front.
+# Orquestração: sobe 3 nós + o front.
 # Uso: docker compose up --build   (ou: npm run up)
+#
+# Falhas para a demonstração (ver README, "Tolerância a falhas"):
+#   docker compose kill -s SIGKILL node3   # queda abrupta (kill -9) do líder
+#   docker compose pause node3             # nó TRAVADO: conexão aberta, sem resposta
+#   docker compose unpause node3
+#   docker compose start node3             # o nó volta e entra como réplica
+
+# Parâmetros comuns a todos os nós (Entrega 2). Os valores são os padrões do
+# código; ficam aqui para ficarem visíveis e fáceis de mudar.
+x-node-env: &node-env
+  GRPC_PORT: 50051
+  WS_PORT: 8080
+  HEARTBEAT_INTERVAL_MS: 1000 # heartbeat a cada 1 s
+  HEARTBEAT_TIMEOUT_MS: 3000 #  3 s sem resposta -> nó MORTO
+  REPLICATION_MODE: quorum #    quorum | async | all
+  REPLICATION_TIMEOUT_MS: 1000
+  RETRY_MAX: 8 #                 retries com backoff exponencial (250 ms .. 2 s)
 
 services:
   node1:
@@ -7,21 +24,19 @@ services:
       context: .
       dockerfile: packages/node-server/Dockerfile
     environment:
+      <<: *node-env
       NODE_ID: 1
-      GRPC_PORT: 50051
-      WS_PORT: 8080
       PEERS: "node2:50051,node3:50051"
     ports:
-      - "8080:8080"   # WebSocket p/ browser
+      - "8080:8080" # WebSocket p/ browser
 
   node2:
     build:
       context: .
       dockerfile: packages/node-server/Dockerfile
     environment:
+      <<: *node-env
       NODE_ID: 2
-      GRPC_PORT: 50051
-      WS_PORT: 8080
       PEERS: "node1:50051,node3:50051"
     ports:
       - "8081:8080"
@@ -31,9 +46,8 @@ services:
       context: .
       dockerfile: packages/node-server/Dockerfile
     environment:
+      <<: *node-env
       NODE_ID: 3
-      GRPC_PORT: 50051
-      WS_PORT: 8080
       PEERS: "node1:50051,node2:50051"
     ports:
       - "8082:8080"
