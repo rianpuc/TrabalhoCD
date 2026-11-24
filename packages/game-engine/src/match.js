@@ -92,6 +92,7 @@ export class Match {
       currentTurn: state.players[state.turnIndex],
       clockwise: state.clockwise,
       drawPileSize: state.drawPile.length,
+      pendingDraw: state.pendingDraw ?? 0, // compras de +2/+4 que o jogador da vez deve fazer
       winner: state.winner ?? '',
       // extensão privada (o transporte envia só p/ o dono):
       hand: forPlayer ? [...(state.hands[forPlayer] ?? [])] : undefined,
