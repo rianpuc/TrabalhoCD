@@ -117,6 +117,12 @@ export class MatchService {
 
   #applyJoin(playerId) {
     if (!playerId) return { ok: false, message: 'JOIN exige playerId' };
+
+    if (this.state && this.state.winner) {
+      this.state = null;
+      this.roster = [];
+    }
+    
     if (this.state) {
       // Partida em andamento: só aceita quem já está nela (reconexão).
       if (this.state.players.includes(playerId)) return { ok: true, message: 'reconectado' };
