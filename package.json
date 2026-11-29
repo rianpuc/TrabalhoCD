@@ -1,13 +1,21 @@
 {
   "name": "uno-distribuido",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Uno multiplayer online como sistema distribuído — Computação Distribuída PUC Minas",
   "workspaces": [
     "packages/*"
   ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "test": "node --test packages/game-engine/test",
+    "test": "node --test packages/*/test/*.test.js",
+    "test:engine": "node --test packages/game-engine/test/*.test.js",
+    "test:server": "node --test packages/node-server/test/*.test.js",
+    "demo": "node experiments/demo.js",
+    "exp:failover": "node experiments/run-failover.js",
+    "exp:bench": "node experiments/run-benchmark.js",
     "up": "docker compose up --build",
     "down": "docker compose down"
   },
