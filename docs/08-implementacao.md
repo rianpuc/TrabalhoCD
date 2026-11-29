@@ -3,7 +3,7 @@
 > Documento técnico detalhado da implementação. O artigo submetido na Entrega 1 fica em
 > [`../sbc_template/main.tex`](../sbc_template/main.tex) e foi compilado com 4 páginas.
 > PUC Minas — Computação Distribuída — 2026.2 — Prof. Luigi D. C. Soares.
-> Grupo: Rian (Motor), Gustavo (Transporte & Front), Tusca (Coordenação), Grilo (Resiliência & Infra).
+> Grupo: Rian (Motor), Gustavo (Transporte & Front), Lucas Marinho (Coordenação), Davi Godoi (Resiliência & Infra).
 
 ---
 
@@ -58,9 +58,9 @@ para o transporte, conforme o enunciado permite).
 |---|---|---|---|
 | `packages/game-engine/` | A — Motor | Rian | Regras do Uno puras, sem rede (`deck`, `rules`, `match`). |
 | `packages/node-server/src/grpc/`, `.../ws/` | B — Transporte & Front | Gustavo | Servidor gRPC entre nós + WebSocket p/ browser + `web-client`. |
-| `packages/node-server/src/coordination/` | C — Coordenação | Tusca | Lamport, eleição Bully, exclusão mútua. |
-| `packages/node-server/src/resilience/` | D — Resiliência | Grilo | Heartbeat/detecção de falha + replicação. |
-| `packages/proto/uno.proto` | Compartilhado | Gustavo + Tusca | Contrato gRPC (`UnoNode`) e `GameState`. |
+| `packages/node-server/src/coordination/` | C — Coordenação | Lucas Marinho | Lamport, eleição Bully, exclusão mútua. |
+| `packages/node-server/src/resilience/` | D — Resiliência | Davi Godoi | Heartbeat/detecção de falha + replicação. |
+| `packages/proto/uno.proto` | Compartilhado | Gustavo + Lucas Marinho | Contrato gRPC (`UnoNode`) e `GameState`. |
 
 O `packages/node-server/src/index.js` é o **orquestrador**: instancia cada frente e
 injeta o transporte nelas por callbacks, mantendo as frentes desacopladas (a lógica
@@ -152,32 +152,37 @@ Arquivo: `packages/node-server/src/coordination/mutex.js`.
   exclusão mútua por permissões (REQUEST/REPLY, estados RELEASED/WANTED/HELD, adiamento),
   também baseado em Lamport. Disponível e testado, mas não está no caminho do jogo.
 
-### 4.6. Tratamento de falhas (Entrega 2 — obrigatório) — Frente D
+### 4.6. Tratamento de falhas (Entrega 2 — obrigatório)
 
-Arquivo: `packages/node-server/src/resilience/replication.js` (`FailureDetector`).
+Arquivos: `resilience/failure-detector.js`, `resilience/retry.js`, `grpc/server.js`,
+`coordination/election.js`, `index.js`. Visão completa em `03-requisitos-distribuidos.md` §5.
 
-- **Detecção:** heartbeats periódicos (`Heartbeat`, 1s). Todo contato bem-sucedido
-  atualiza `lastSeen`. Se o **líder** fica mais de `timeout` (3s) sem notícia → é dado
-  como morto e dispara `onLeaderDown` → **eleição** (item 4.4).
-- **Recuperação:** o novo líder restaura a partida a partir do **estado replicado**
-  (item 4.7) — a partida continua no ponto exato.
-- **Reintegração:** o `Ack` do heartbeat carrega o id do líder conhecido; um nó que volta
-  entra como réplica e recebe o estado atual na próxima replicação (ou via `syncPeer`).
-- Alarme dispara **uma vez por líder** e rearma quando um novo líder é registrado.
+- **Detecção:** heartbeats a cada 1 s, cada um com prazo próprio (a rodada nunca trava).
+  Silêncio > 1,5 s → **SUSPEITO** (só log); > 3 s → **MORTO** (`onPeerDown`; se for o líder,
+  `onLeaderDown` → eleição). Alarme uma vez por líder, rearmado quando ele volta.
+- **Prazo em toda RPC gRPC** (`DEFAULT_DEADLINES`): nó travado vira `DEADLINE_EXCEEDED`.
+- **Retry com backoff exponencial** (`retryWithBackoff`, 8×, 250 ms → 2 s, jitter): a réplica
+  repete o encaminhamento até achar o novo líder, procurando-o de novo a cada tentativa.
+- **Idempotência:** `actionId` único por ação; o líder guarda os últimos 256 no estado
+  replicado e responde "já aplicada" a uma repetição.
+- **Reintegração:** o `Ack` do heartbeat informa o líder conhecido; um nó que volta entra
+  como réplica e é ressincronizado (`syncPeer`). Um líder antigo vê a época maior e se rebaixa.
+- **Front:** reconexão em outro nó com backoff exponencial.
 
-### 4.7. Replicação de estado (Entrega 2) — Frente D
+### 4.7. Controle de réplicas (Entrega 2 — expansão)
 
-Arquivo: `packages/node-server/src/resilience/replication.js` (`StateReplicator`).
+Arquivo: `resilience/replication.js` (`StateReplicator`). Visão completa em
+`03-requisitos-distribuidos.md` §6 e decisões D13/D14.
 
-- Modelo **primário-backup**: após cada mutação, o líder carimba o `GameState` com Lamport
-  + `leaderId` e chama `ReplicateState` em todas as réplicas vivas.
-- As réplicas **rejeitam estado com Lamport menor** que o último aplicado (nunca regridem).
-- O `GameState` replicado inclui o campo **`engine_state`** (JSON com mãos, monte e roster)
-  — decisão D9, mudança **aditiva** no `.proto`. Isso é o que permite à réplica promovida
-  continuar a partida e aos jogadores conectados a réplicas verem a própria mão.
-  Esse campo **nunca** vai ao browser.
-- Réplicas atrasadas (que caíram e voltaram) são marcadas como "para trás" e
-  **ressincronizadas** (`syncPeer`) quando voltam a responder heartbeat.
+- **Posição (época, versão)** em todo estado; a réplica só aceita posição maior e recusa
+  época menor que a conhecida (`STALE_TERM`).
+- **Commit por quórum** (`REPLICATION_MODE=quorum`): o líder só aplica e confirma depois que a
+  maioria guardou o novo estado; sem maioria → `NO_QUORUM`, estado descartado.
+- **Recuperação do novo líder:** `FetchState` na maioria; adota a cópia mais nova; regrava com
+  a época nova; só então aceita jogadas (portão `leaderReady` no `index.js`).
+- O `engine_state` (mãos, monte, roster, ids das ações aplicadas) só circula entre nós.
+- Réplicas atrasadas são detectadas pelo Ack que falhou ou pela versão no heartbeat e
+  ressincronizadas.
 
 ---
 
@@ -266,27 +271,23 @@ docker compose down
 
 ## 7. Validação (testes)
 
-Executados via Docker (não exige Node local):
-
 ```bash
-# Motor de jogo (Frente A) — 28/28 passando
-docker run --rm -v "$PWD":/app -w /app node:20-alpine node --test packages/game-engine/test
-
-# Node-server (Transporte, Coordenação, Resiliência) — 36/36 passando
-docker run --rm -v "$PWD":/app -w /app node:20-alpine \
-  sh -c "npm install && node --test packages/node-server/test"
+npm test     # 98 testes (Node 20+); ou via Docker:
+docker run --rm -v "$PWD":/app -w /app node:20-alpine sh -c "npm ci && npm test"
 ```
 
-Além dos testes unitários/integrados, validamos a stack completa em runtime:
-`docker compose up` → eleição → partida entre dois nós → `docker stop` no líder →
-re-eleição → partida continuou (ver seção 6).
-
-| Suíte | Cobre | Resultado |
+| Suíte | Cobre | Testes |
 |---|---|---|
-| `game-engine/test` | Regras, efeitos de carta, vitória, reembaralhamento | 28/28 |
-| `coordination.test.js` | Lamport, Bully, exclusão mútua | ✓ |
-| `resilience.test.js` | Heartbeat/detecção, replicação | ✓ |
-| `transport.test.js` | WS (join/jogada/erro), gRPC `ForwardAction` | ✓ |
+| `game-engine/test` | Regras, efeitos de carta, vitória, reembaralhamento | 28 |
+| `coordination.test.js` | Lamport, Bully (com época e a corrida corrigida), exclusão mútua | 24 |
+| `resilience.test.js` | Detector (SUSPEITO/MORTO, peer travado), quórum, época, recuperação | 25 |
+| `retry.test.js` | Backoff, retry, timeout, classificação de erros | 7 |
+| `match-service.test.js` | Commit antes de aplicar, idempotência, NOT_LEADER | 6 |
+| `transport.test.js` | WebSocket, `ForwardAction`, `FetchState`, prazo (DEADLINE_EXCEEDED) | 7 |
+| `cluster.integration.test.js` | 3 processos reais: `kill -9` no líder, sem perda, reintegração | 1 |
+
+Experimentos de falha e de desempenho com medições: `experiments/` (README, seção
+"Experimentos").
 
 ---
 
@@ -298,19 +299,24 @@ re-eleição → partida continuou (ver seção 6).
 | Relógio de Lamport | `coordination/lamport.js` | `L=` crescendo de forma causal nos logs |
 | Eleição de líder (Bully) | `coordination/election.js` | derrubar líder → outro assume |
 | Exclusão mútua | `coordination/mutex.js` (serializer + Ricart–Agrawala) | jogadas aplicadas uma a uma, em ordem |
-| Tratamento de falhas | `resilience/replication.js` (`FailureDetector`) | `docker stop` no líder → re-eleição em ~3s |
-| Replicação de estado | `resilience/replication.js` (`StateReplicator`) | partida continua no ponto exato |
+| Tratamento de falhas | `resilience/failure-detector.js`, `retry.js`, prazos em `grpc/server.js` | `kill 3` / `freeze 3` na demo → `[FALHA]`, `[RETRY]`, `[ELEIÇÃO]`, `[RECUPERAÇÃO]` |
+| Controle de réplicas | `resilience/replication.js` (`StateReplicator`) | partida continua no ponto exato; `status` mostra as cópias em (época, versão) iguais |
 
 ---
 
 ## 9. Limitações conhecidas e escopo
 
-- **Partição de rede** pode gerar dois líderes (não há quórum) — fora do escopo (D9).
+- **Partição de rede:** pode haver dois nós se achando líder por alguns segundos, mas no modo
+  `quorum` o lado sem maioria não confirma nada e se rebaixa ao ver a época maior (D14). No
+  modo `async` (Entrega 1) o lado isolado confirma jogadas que depois se perdem — medido.
+- **Tolera 1 falha em 3 nós.** Com 2 nós fora, o modo `quorum` para de aceitar jogadas.
+- **Estado só em memória:** se os 3 nós caírem juntos, a partida se perde.
+- **Desempenho:** commits um de cada vez, cada um esperando uma ida e volta à réplica, com o
+  estado inteiro; melhorias futuras: group commit e envio só da diferença.
 - **Regras do Uno:** subconjunto jogável (sem empilhar +2/+4, jump-in, desafio do +4) —
   decisão consciente de escopo (D8, `04-regras-do-uno.md`).
-- **2PC** (prepare/commit antes de confirmar a jogada) foi previsto como extensão da
-  replicação; o modelo entregue é primário-backup.
-- Sem persistência em banco, matchmaking ou autenticação (fora de escopo, `00-visao-geral.md`).
+- **2PC** não foi implementado (D13).
+- Sem matchmaking ou autenticação (fora de escopo, `00-visao-geral.md`).
 
 ---
 
@@ -320,5 +326,5 @@ re-eleição → partida continuou (ver seção 6).
 |---|---|---|
 | **Rian** | A — Motor | Regras do Uno, estado imutável, `GameState` serializável |
 | **Gustavo** | B — Transporte & Front | gRPC entre nós, WebSocket, failover do front |
-| **Tusca** | C — Coordenação | Lamport, Bully, exclusão mútua (serializer + Ricart–Agrawala) |
-| **Grilo** | D — Resiliência & Infra | heartbeat/detecção, replicação, Docker Compose |
+| **Lucas Marinho** | C — Coordenação | Lamport, Bully, exclusão mútua (serializer + Ricart–Agrawala) |
+| **Davi Godoi** | D — Resiliência & Infra (+ Entrega 2) | detecção de falhas, prazos, retry/idempotência, quórum/época/recuperação, experimentos, Docker |

@@ -177,3 +177,63 @@ test('gRPC: réplica encaminha ForwardAction ao líder e recebe Ack', async () =
     await Promise.allSettled([grpcLeader.close(), grpcReplica.close()]);
   }
 });
+
+// ---- Entrega 2 -------------------------------------------------------------
+
+/** Par de nós gRPC reais: `server` com os handlers dados e `client` que o conhece. */
+function grpcPair(handlers, clientConfig = {}) {
+  const s = nextPorts();
+  const c = nextPorts();
+  const server = startGrpcServer({ nodeId: 2, grpcPort: s.grpcPort, peers: [] }, new LamportClock(), handlers);
+  const target = `127.0.0.1:${s.grpcPort}`;
+  const client = startGrpcServer({ nodeId: 1, grpcPort: c.grpcPort, peers: [target], ...clientConfig }, new LamportClock(), {});
+  return { server, client, target, close: () => Promise.allSettled([server.close(), client.close()]) };
+}
+
+test('gRPC: actionId e época atravessam o transporte; o Ack traz a época de quem respondeu', async () => {
+  let received = null;
+  const p = grpcPair({
+    getTerm: () => 7,
+    onForwardAction: (a) => {
+      received = a;
+      return { ok: true, message: 'v=3' };
+    },
+  });
+  try {
+    const ack = await p.client.forwardAction(p.target, { playerId: 'bob', type: 'SAY_UNO', actionId: '1.abc.9', originNode: 1 });
+    assert.equal(received.actionId, '1.abc.9');
+    assert.equal(received.originNode, 1);
+    assert.equal(ack.term, 7);
+    assert.equal(ack.message, 'v=3');
+  } finally {
+    await p.close();
+  }
+});
+
+test('gRPC: FetchState devolve a cópia do nó (com época e versão)', async () => {
+  const p = grpcPair({
+    onFetchState: () => ({ matchId: 'match-1', term: 3, version: 42, engineState: '{"applied":["a"]}' }),
+  });
+  try {
+    const st = await p.client.fetchState(p.target, { nodeId: 1, term: 3 });
+    assert.equal(st.term, 3);
+    assert.equal(st.version, 42);
+    assert.equal(JSON.parse(st.engineState).applied[0], 'a');
+  } finally {
+    await p.close();
+  }
+});
+
+test('gRPC: peer travado estoura o prazo (DEADLINE_EXCEEDED) em vez de pendurar', async () => {
+  const p = grpcPair(
+    { onHeartbeat: () => new Promise(() => {}) }, // aceita a chamada e nunca responde
+    { deadlines: { Heartbeat: 150 } },
+  );
+  try {
+    const t0 = Date.now();
+    await assert.rejects(p.client.sendHeartbeat({ nodeId: 1 }, p.target), (err) => err.code === 4);
+    assert.ok(Date.now() - t0 < 1000);
+  } finally {
+    await p.close();
+  }
+});

@@ -9,10 +9,10 @@ As frentes foram desenhadas para **não conflitar** (pastas/arquivos distintos).
 |---|---|---|
 | **A — Motor do jogo** | Rian | `packages/game-engine/` |
 | **B — Transporte & Front** | Gustavo | `packages/node-server/src/grpc/`, `.../ws/`, `packages/web-client/` |
-| **C — Coordenação** | Tusca | `packages/node-server/src/coordination/` |
-| **D — Resiliência & Infra** | Grilo | `packages/node-server/src/resilience/`, `Dockerfile`, `docker-compose.yml` |
+| **C — Coordenação** | Lucas Marinho | `packages/node-server/src/coordination/` |
+| **D — Resiliência & Infra** | Davi Godoi | `packages/node-server/src/resilience/`, `Dockerfile`, `docker-compose.yml` |
 
-> O `packages/proto/uno.proto` é **compartilhado** (Gustavo + Tusca): combinar no grupo antes de alterar.
+> O `packages/proto/uno.proto` é **compartilhado** (Gustavo + Lucas Marinho): combinar no grupo antes de alterar.
 
 ## Fluxo
 
@@ -29,12 +29,13 @@ git push -u origin feat/<sua-frente>
 ## Rodar localmente
 
 ```bash
+npm ci                           # dependências (uma vez)
+npm run demo                     # 3 nós + front como processos locais, com comandos de falha
+npm test                         # todos os testes (motor, servidor, integração)
+
 # tudo (3 nós + front) via Docker
 docker compose up --build        # ou: npm run up
 # front em http://localhost:3000 ; nós em WS 8080/8081/8082
-
-# só os testes do motor de jogo
-docker run --rm -v "$PWD":/app -w /app node:20-alpine node --test packages/game-engine/test
 ```
 
 ## Contratos congelados (não mudar sozinho)

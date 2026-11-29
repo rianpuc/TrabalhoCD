@@ -1,5 +1,5 @@
-% Relatório da Entrega 1 — preencher os quatro nomes completos e e-mails antes do envio.
-% O exemplo original do template foi preservado em exemplo-template.tex.
+% Relatório das Entregas 1 e 2 (até 6 páginas no template SBC).
+% Os números das Tabelas 2 e 3 vêm de experiments/results/ (failover-*.md e benchmark-*.md).
 \documentclass[12pt]{article}
 
 \usepackage{sbc-template}
@@ -10,13 +10,13 @@
 \usepackage{microtype}
 \usepackage{array}
 
-% Pequeno ajuste de espaçamento entre parágrafos para manter o artigo em 4 páginas.
+% Pequeno ajuste de espaçamento entre parágrafos para caber em 6 páginas.
 \setlength{\parskip}{3pt plus 1pt minus 1pt}
 
 \sloppy
 
-\title{Uno Distribuído: um Jogo Multiplayer com gRPC,\\
-Relógios de Lamport e Eleição Bully}
+\title{Uno Distribuído: Tolerância a Falhas e Controle de\\
+Réplicas por Quórum num Jogo Multiplayer}
 
 \author{Rian E. D. Lopes\inst{1}, Gustavo P. Rodrigues\inst{1}, Lucas F. Marinho\inst{1}, Davi G. Grilo\inst{1}}
 
@@ -24,7 +24,7 @@ Relógios de Lamport e Eleição Bully}
   Pontifícia Universidade Católica de Minas Gerais (PUC Minas)\\
   Computação Distribuída -- Ciência da Computação -- 2026.2
   \email{\parbox{0.9\textwidth}{\centering
-    \{redlopes, gustavo.rodrigues.1528898,\\ tusca, grilo\}@sga.pucminas.br}}
+    \{redlopes, gustavo.rodrigues.1528898,\\ tusca, davi.godoi.1515731\}@sga.pucminas.br}}
 }
 
 \begin{document}
@@ -32,53 +32,43 @@ Relógios de Lamport e Eleição Bully}
 \maketitle
 
 \begin{abstract}
-This paper describes a distributed turn-based Uno game we built to exercise
-distributed-systems concepts. Browsers talk to any of three nodes over
-WebSocket, and the nodes talk to each other over gRPC. One node is an elected
-leader that validates and serializes every move; the others are replicas. This
-first delivery covers RPC, Lamport logical clocks, and Bully leader election,
-all written by hand, and we validated them with automated and end-to-end tests.
+We describe a distributed turn-based Uno game kept by three server nodes that talk over
+gRPC. Beyond RPC, Lamport clocks, Bully election and mutual exclusion, the system now
+tolerates node and communication failures (heartbeats, per-call deadlines, retries with
+exponential backoff, idempotent actions) and controls its replicas with quorum commits,
+leader terms and a recovery phase. Experiments with injected crashes, hangs and delays show
+failover in about 4~s with no acknowledged move lost, and measure the cost of replication.
 \end{abstract}
 
 \begin{resumo}
-Este artigo descreve um jogo de Uno distribuído, por turnos, que construímos
-para exercitar conceitos de sistemas distribuídos. Os navegadores falam com um
-de três nós por WebSocket, e os nós conversam entre si por gRPC. Um dos nós é um
-líder eleito que valida e serializa cada jogada; os outros são réplicas. Esta
-primeira entrega cobre RPC, relógio lógico de Lamport e eleição de líder pelo
-algoritmo Bully, todos escritos à mão, e que validamos com testes automatizados
-e de ponta a ponta.
+Descrevemos um jogo de Uno distribuído, por turnos, mantido por três nós que conversam por
+gRPC. Além de RPC, relógio de Lamport, eleição Bully e exclusão mútua, o sistema agora
+tolera falhas de nós e de comunicação (heartbeat, prazos por chamada, retry com backoff
+exponencial, ações idempotentes) e controla suas réplicas com \emph{commit} por quórum,
+épocas de liderança e recuperação do novo líder. Experimentos com quedas, travamentos e
+atrasos injetados mostram failover em cerca de 4~s sem perda de jogadas confirmadas e
+medem o custo da replicação.
 \end{resumo}
 
 \section{Introdução}
 
-Escolhemos fazer um jogo de Uno multiplayer online, que se encaixa na categoria
-de jogo online sugerida no enunciado. A graça, para a disciplina, é que uma
-partida tem um estado compartilhado entre todo mundo: a ordem dos jogadores, as
-mãos, o monte, o descarte, a cor ativa, o sentido e de quem é a vez. Se cada
-jogador estivesse num servidor diferente e todos pudessem mexer nesse estado ao
-mesmo tempo, era certo aparecer jogada concorrente, turno divergente e até mais
-de uma versão da mesma partida.
-
-Para evitar isso, distribuímos o serviço em três nós que sobem com Docker
-Compose. Um deles é o líder e é o único que pode mudar o estado; os outros são
-réplicas. O navegador se conecta a qualquer nó, mas quem decide é sempre o
-líder. Nesta primeira entrega atacamos três requisitos: RPC com gRPC, relógio
-lógico de Lamport \cite{lamport1978} e eleição de líder pelo algoritmo Bully
-\cite{garciamolina1982}. Ainda implementamos um controle de concorrência por
-fila no líder e, por cima, uma versão do Ricart--Agrawala \cite{ricart1981} como
-complemento. Os algoritmos de coordenação foram escritos por nós; biblioteca,
-só nos canais gRPC e WebSocket, que é o que o enunciado permite.
+Escolhemos um jogo de Uno multiplayer on-line. Uma partida tem estado compartilhado por
+todos (mãos, monte, descarte, cor ativa, sentido e vez): se jogadores em servidores
+diferentes pudessem alterá-lo ao mesmo tempo, surgiriam jogadas concorrentes e versões
+divergentes da partida. Distribuímos o serviço em três nós; um é o líder, único que altera o
+estado, e os demais são réplicas. A Entrega~1 implementou RPC com gRPC, relógio de Lamport
+\cite{lamport1978}, eleição Bully \cite{garciamolina1982} e exclusão mútua. A Entrega~2,
+foco deste texto, torna o sistema tolerante a falhas de nós e de comunicação e transforma a
+replicação num \emph{controle de réplicas} com garantia: nenhuma jogada confirmada se perde
+com a queda de um nó. Os algoritmos distribuídos são nossos; bibliotecas, só no transporte.
 
 \section{Arquitetura e fluxo de execução}
 
-A arquitetura é um primário--backup. A Figura~\ref{fig:arquitetura} mostra os
-canais. O navegador é de propósito um cliente burro: ele só manda ação e desenha
-o estado que recebe, sem rodar nenhuma regra do Uno. Cada servidor aceita
-conexões WebSocket dos jogadores e, entre si, os servidores conversam pelo
-serviço gRPC \texttt{UnoNode}, definido em Protocol Buffers. O líder guarda a
-versão oficial da partida; a réplica repassa as ações que chegam nela para o
-líder e guarda a cópia que recebe de volta.
+O navegador é um cliente burro: envia ações e desenha o estado. Cada nó aceita WebSocket dos
+jogadores e fala com os outros pelo serviço gRPC \texttt{UnoNode}
+(Figura~\ref{fig:arquitetura}, Tabela~\ref{tab:mensagens}). Os módulos são o motor do jogo
+(puro e imutável), o transporte, a coordenação e a resiliência; um orquestrador injeta o
+transporte nos algoritmos por \emph{callbacks}, o que permite testá-los sem rede.
 
 \begin{figure}[ht]
   \centering
@@ -90,171 +80,225 @@ líder e guarda a cópia que recebe de volta.
     \fbox{Nó 1: réplica} & $\longleftrightarrow$ &
     \fbox{Nó 2: réplica} & $\longleftrightarrow$ &
     \fbox{Nó 3: líder} \\
-    & \multicolumn{3}{c}{gRPC entre todos os nós} &
+    & \multicolumn{3}{c}{gRPC entre todos os nós (com prazo por chamada)} &
   \end{tabular}
-  \caption{Arquitetura executada com três nós. O maior identificador vivo
-  vence a eleição Bully.}
+  \caption{Arquitetura com três nós. O maior id vivo vence o Bully.}
   \label{fig:arquitetura}
 \end{figure}
 
-Separamos o código em quatro módulos. O pacote \texttt{game-engine} monta o
-baralho de 108 cartas, embaralha com Fisher--Yates, valida jogadas e aplica os
-efeitos (pular, inverter, comprar duas, coringa). Cada ação devolve um estado
-novo em vez de alterar o atual, o que diminui efeito colateral ao replicar e ao
-testar. A camada \texttt{grpc/} cuida do serviço entre nós; \texttt{ws/} segura
-as conexões com os jogadores; e \texttt{coordination/} tem Lamport, Bully e a
-exclusão mútua. O \texttt{index.js} é o maestro: cria esses componentes e injeta
-as funções de transporte, de modo que os algoritmos não precisam saber que
-existe gRPC embaixo.
-
-O caminho de uma jogada é assim: o navegador manda \texttt{PlayCard} para o nó
-em que está conectado. Se esse nó for réplica, ele monta um \texttt{ActionRequest}
-e chama \texttt{ForwardAction} no líder. No líder, a ação entra na fila única, é
-validada pelo motor e vira um estado novo. Em seguida o líder dispara
-\texttt{ReplicateState} para as réplicas, e cada servidor empurra um
-\texttt{StateUpdate} para os seus navegadores. O que chega ao cliente é o estado
-público mais a mão dele; o campo interno \texttt{engine\_state}, com as mãos de
-todos, o monte e o roster, só circula entre os servidores.
-
-A Tabela~\ref{tab:mensagens} resume o contrato gRPC. O que vai para vários pares
-ao mesmo tempo, como heartbeat e replicação, a gente dispara em paralelo. Só a
-mutação da partida é serializada, porque é ela a seção crítica.
+\textbf{Caminho de uma jogada.} O navegador envia \texttt{PlayCard} ao seu nó. Uma réplica dá
+um id único à ação e a encaminha ao líder (\texttt{ForwardAction}), repetindo se ele não
+responder (Seção~\ref{sec:falhas}). O líder a enfileira, valida e calcula o novo estado, que
+só vale após o \emph{commit} por quórum (Seção~\ref{sec:replicas}). Cada nó então envia um
+\texttt{StateUpdate} aos seus navegadores, só com o estado público e a mão do jogador; o
+estado completo (\texttt{engine\_state}) circula apenas entre servidores.
 
 \begin{table}[ht]
   \centering
-  \caption{Principais chamadas do serviço gRPC \texttt{UnoNode}.}
+  \caption{Chamadas do serviço gRPC \texttt{UnoNode}. Toda resposta (\texttt{Ack}) traz a época de quem respondeu.}
   \label{tab:mensagens}
   \small
-  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.35cm}|>{\raggedright\arraybackslash}p{3.0cm}|>{\raggedright\arraybackslash}p{6.75cm}|}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.1cm}|>{\raggedright\arraybackslash}p{2.9cm}|>{\raggedright\arraybackslash}p{7.1cm}|}
     \hline
     \textbf{RPC} & \textbf{Direção} & \textbf{Conteúdo e finalidade} \\
     \hline
-    \texttt{ForwardAction} & réplica $\rightarrow$ líder & jogador, tipo da ação,
-    carta, cor escolhida e Lamport; encaminha uma ação do navegador. \\
+    \texttt{ForwardAction} & réplica $\rightarrow$ líder & jogador, ação, carta, cor, Lamport e id da ação \\
     \hline
-    \texttt{ReplicateState} & líder $\rightarrow$ réplicas & estado público,
-    estado completo do motor, líder e Lamport. \\
+    \texttt{ReplicateState} & líder $\rightarrow$ réplicas & estado público e completo, época e versão; \emph{commit} \\
     \hline
-    \texttt{Election} / \texttt{Coordinator} & entre candidatos & identificador
-    do candidato ou do coordenador; executa a eleição Bully. \\
+    \texttt{Election}/\texttt{Coordinator} & candidatos & id e época; eleição Bully \\
     \hline
-    \texttt{Heartbeat} & entre todos os nós & identificador, papel de líder e
-    Lamport; indica atividade e auxilia a detecção de falhas. \\
+    \texttt{Heartbeat} & todos & id, papel, Lamport, época e versão; detecção de falhas \\
+    \hline
+    \texttt{FetchState} & novo líder $\rightarrow$ todos & devolve a cópia local; recuperação (Entrega~2) \\
     \hline
   \end{tabular}
 \end{table}
 
-\section{Requisitos implementados}
+\section{Requisitos da Entrega 1}
 
-\subsection{RPC com gRPC}
+\textbf{RPC.} O contrato \texttt{uno.proto} define seis procedimentos unários; a camada gRPC
+só serializa e repassa a um \emph{handler}. As mudanças da Entrega~2 foram todas aditivas.
 
-O contrato fica em \texttt{packages/proto/uno.proto}, com as mensagens tipadas e
-cinco procedimentos unários. No servidor usamos \texttt{@grpc/grpc-js} e
-\texttt{@grpc/proto-loader}, que é a parte de comunicação que o enunciado
-libera. Deixamos essa camada bem burra de propósito: quando uma chamada chega,
-ela observa o timestamp (se a mensagem trouxer um) e repassa o conteúdo para um
-\emph{handler}. Com isso, o transporte não sabe nada de regra de jogo nem de
-eleição. Mantemos um cliente gRPC por par; se um deles falha, a falha é tratada
-ali sem derrubar as chamadas aos outros nós.
+\textbf{Lamport e Bully.} Cada nó mantém $L$: num evento local ou envio, $L \leftarrow L+1$;
+ao receber $L_m$, $L \leftarrow \max(L, L_m)+1$. Toda mensagem entre nós carrega $L$, e a fila
+de mutações do líder é ordenada por $(L, \text{nó de origem})$. Na eleição, quem suspeita da
+queda do líder envia \texttt{Election} aos ids maiores; se ninguém responde no prazo, vence e
+anuncia \texttt{Coordinator}; senão, espera o anúncio do maior. Vence o maior id vivo.
 
-\subsection{Relógio lógico de Lamport}
+\textbf{Exclusão mútua.} A seção crítica é a mutação da partida: uma fila única no líder
+executa uma mutação por vez, em ordem de Lamport. O Ricart--Agrawala \cite{ricart1981} foi
+implementado e testado à parte, fora do caminho do jogo, que já tem um escritor único.
 
-Cada nó carrega um inteiro $L$ na mão. Num evento local ou num envio, faz
-$L \leftarrow L+1$; ao receber um timestamp $L_m$, faz
-$L \leftarrow \max(L,L_m)+1$. As funções \texttt{stampOutgoing} e
-\texttt{observeIncoming} concentram essa regra num lugar só. Ação encaminhada,
-estado replicado e heartbeat levam o campo \texttt{lamport}; mensagem que vem do
-navegador não tem timestamp, mas mesmo assim conta como evento local e avança o
-relógio. Na fila do líder, é o Lamport da ação que define a ordem, ligando a
-ordenação lógica ao acesso à seção crítica. Nos logs a gente imprime \texttt{L=},
-então dá para acompanhar o relógio subindo de forma causal durante a demo.
+\section{Tratamento de falhas}\label{sec:falhas}
 
-\subsection{Eleição de líder pelo algoritmo Bully}
+\textbf{Detecção.} Cada nó envia \texttt{Heartbeat} a todos a cada 1~s; qualquer resposta
+renova o último contato do par. Em silêncio há mais de 1,5~s, o par vira \textsc{suspeito}
+(só log); após 3~s, \textsc{morto}, e se era o líder abre-se a eleição. Como a verificação
+roda a cada rodada, a detecção leva de 3 a 4~s. Numa rede assíncrona não há como distinguir
+um nó lento de um morto: o detector é \emph{não confiável} \cite{chandra1996}, e a segurança
+vem da época (Seção~\ref{sec:replicas}), não dele.
 
-Cada servidor tem um id numérico e sabe quem são os outros. Ao abrir uma
-eleição, ele manda \texttt{Election} só para quem tem id maior. Se ninguém maior
-responder dentro do limite, ele se declara líder e anuncia \texttt{Coordinator}
-para todos. Se alguém maior responder, ele espera o anúncio chegar; se não
-chegar, recomeça. E quando recebe uma candidatura de um id menor, responde que
-assume e abre a própria eleição. No fim das contas, vence o maior id que estiver
-vivo. A classe \texttt{BullyElection} não abre conexão nenhuma: \texttt{sendElection}
-e \texttt{sendCoordinator} são injetadas pelo orquestrador, o que deixou dá para
-testar o algoritmo sem rede de verdade.
+\textbf{Prazos.} Na Entrega~1 nenhuma chamada gRPC tinha prazo: um nó \emph{travado}
+(conexão aberta, sem resposta) deixava a rodada de heartbeat pendurada para sempre, e o líder
+travado nunca era declarado morto. Agora toda RPC tem prazo (500~ms no heartbeat, 1~s em
+eleição e replicação, 3~s no encaminhamento).
 
-Um detalhe do boot: antes de eleger, os nós esperam dois intervalos de
-heartbeat. Essa janelinha serve para um nó que acabou de reiniciar descobrir que
-já existe um líder, em vez de assumir e apagar a partida com um estado vazio. Com
-os ids 1, 2 e 3, o nó 3 ganha a primeira eleição. Se ele cair, o nó 2 é o
-próximo da fila.
+\textbf{Retry com backoff e idempotência.} Quando o encaminhamento falha (\texttt{UNAVAILABLE},
+prazo estourado, ou respostas \texttt{NOT\_LEADER}, \texttt{NO\_LEADER}, \texttt{NO\_QUORUM}),
+a réplica não devolve erro ao jogador: repete até 8 vezes (cerca de 10~s, mais que um
+failover), esperando $d = \min(2000, 250 \cdot 2^k)$~ms, com metade de $d$ aleatória para os nós
+não repetirem juntos, e procurando o líder de novo a cada tentativa. Repetir só é seguro
+porque cada ação tem um id único e o líder guarda os ids das últimas 256 ações \emph{dentro do
+estado replicado}: uma repetição é respondida como ``já aplicada'', inclusive por um líder novo.
 
-\subsection{Controle de concorrência complementar}
+\textbf{Reintegração, cliente e logs.} Um nó que volta descobre o líder pela resposta do
+heartbeat e entra como réplica. O navegador cujo nó caiu tenta os outros com \emph{backoff}.
+Cada evento sai em log com hora em milissegundos e uma etiqueta (\textsc{falha},
+\textsc{suspeita}, \textsc{eleição}, \textsc{recuperação}, \textsc{retry}).
 
-No caminho que roda de verdade usamos o \texttt{LeaderSerializer}: toda ação que
-mexe na partida entra numa fila no único escritor, e nunca duas rodam juntas. A
-fila ordena pelos eventos de Lamport. Um detalhe que custou um teste: a fila só
-começa a drenar numa microtarefa, para que ações chegadas no mesmo ciclo sejam
-ordenadas antes de a primeira executar. Além desse caminho, implementamos e
-testamos à parte uma versão do Ricart--Agrawala, com os estados \texttt{RELEASED},
-\texttt{WANTED} e \texttt{HELD}, os pedidos \texttt{REQUEST}, as respostas
-\texttt{REPLY} e o adiamento por prioridade. Ela serve para mostrar o algoritmo
-clássico, mas não está no caminho do jogo, já que a topologia já tem um líder
-autoritativo.
+\section{Controle de réplicas}\label{sec:replicas}
 
-\section{Desafios e decisões de implementação}
+O primário-backup \cite{budhiraja1993} da Entrega~1 tinha duas falhas: o líder respondia ao
+jogador antes de as réplicas receberem o estado, e o Bully elege o maior id, não o nó mais
+atualizado. Preferimos isso ao 2PC porque há um único escritor: o quórum dá a mesma garantia
+com menos rodadas e sem coordenador bloqueante.
 
-O primeiro desafio foi casar gRPC com o navegador. Navegador não fala gRPC
-nativo sem gRPC-Web e um proxy no meio, e isso era mais uma peça para subir e
-manter. Resolvemos usando WebSocket só na fronteira cliente--servidor e deixando
-o gRPC entre os nós, que é exatamente onde mora a parte distribuída do trabalho.
+\textbf{Épocas e versões.} Cada vitória no Bully inaugura uma época (\emph{term}) maior que
+todas as conhecidas. Todo estado leva sua posição (época, versão), comparada em ordem
+lexicográfica; a versão cresce a cada \emph{commit}. Uma réplica nunca troca sua cópia por
+outra de posição menor nem aceita época menor que a conhecida. Toda mensagem leva a época do
+remetente: quem vê uma maior a adota e, se era líder, deixa de ser. Assim, um líder antigo que
+volta não sobrescreve nada. O Lamport não serviria, pois um nó que volta o alcança em segundos
+só recebendo heartbeats; a época só cresce com eleição, como o \emph{term} do Raft
+\cite{ongaro2014}.
 
-O segundo foi separar o que é informação pública do que é estado para recuperar.
-Mostrar quantas cartas cada um tem basta para desenhar a mesa, mas não dá para
-uma réplica assumir a partida só com isso. Então a projeção que vai pelo
-WebSocket esconde as mãos dos outros, enquanto o \texttt{ReplicateState} leva o
-estado completo num campo interno. Também encurtamos o \emph{backoff} de
-reconexão do gRPC para no máximo um segundo; sem isso, um nó que voltava podia
-ficar inalcançável por tempo demais.
+\textbf{Commit por quórum.} O líder calcula o novo estado sem aplicá-lo, envia
+\texttt{ReplicateState} às réplicas vivas e espera confirmações até completar a maioria do
+cluster, contando a si mesmo (com $N=3$, uma réplica). Com maioria, aplica, atualiza os
+navegadores e confirma ao jogador; sem maioria em 1~s, descarta o estado e responde
+\texttt{NO\_QUORUM}, que o retry trata como transitório. A versão nunca é reaproveitada.
 
-Teve também um bug bom de contar: nos testes da fila, começar a drenar na hora
-fazia a primeira ação rodar antes de a gente comparar com outra que chegava no
-mesmo ciclo. Adiar o início para uma microtarefa resolveu. E mantivemos o motor
-puro, com gerador aleatório injetável, o que deixa embaralhamento e efeitos
-reprodutíveis nos testes.
+\textbf{Recuperação do novo líder.} Antes de aceitar jogadas, o vencedor consulta os nós vivos
+com \texttt{FetchState}, exige respostas de uma maioria, adota a cópia de maior posição e a
+regrava com a sua época; até lá, as jogadas esperam. A correção vem da interseção de quóruns
+\cite{gifford1979}: uma jogada confirmada está numa maioria, o novo líder ouve uma maioria, e
+duas maiorias de três nós sempre compartilham um nó. Logo, com até uma falha, toda jogada
+confirmada sobrevive. Sem maioria, o sistema não aceita jogadas (consistência antes de
+disponibilidade).
 
-\section{Validação}
+O modo é configurável: \texttt{async} reproduz a Entrega~1 (ninguém confirma) e \texttt{all}
+exige todas as réplicas. Ambos servem de comparação na avaliação.
 
-Rodamos 64 testes automatizados no Node.js 20: 28 no motor e 36 no servidor. Os
-do motor cobrem baralho, regras, cartas de ação, compra, vitória e o
-reembaralhamento do descarte. Os do servidor cobrem Lamport, eleição Bully,
-serialização, Ricart--Agrawala, heartbeat, replicação, WebSocket e o
-encaminhamento gRPC. Todos passaram.
+\section{Avaliação experimental}
 
-Fora os testes, fizemos um ensaio de ponta a ponta com o Docker Compose:
-subimos os três nós e o front, o nó 3 foi eleito, dois jogadores entraram pelos
-nós 1 e 2, as ações foram encaminhadas ao líder e os dois viram o mesmo topo de
-descarte e o mesmo jogador da vez. Pensando na segunda entrega, derrubamos o
-líder no meio da partida: passado o timeout, o nó 2 ganhou a nova eleição e
-seguiu o jogo a partir da cópia replicada. É esse ensaio que mostra as peças
-funcionando juntas, não só cada módulo no seu canto.
+\textbf{Metodologia.} Cada execução sobe um cluster novo de três processos numa só máquina
+(Core i5-12400F, Windows~11, Node.js~22), com bots jogando por WebSocket. Um proxy TCP nosso
+em cada link entre nós injeta atraso ou travamento (conexão aberta sem tráfego, como
+\texttt{docker pause}). Os nós emitem eventos com horário, e o script mede os tempos a partir
+do instante da falha. Foram 10 execuções por cenário de falha e 3 por configuração de
+desempenho, com heartbeat de 1~s e \emph{timeout} de 3~s.
+
+\begin{table}[ht]
+  \centering
+  \caption{Failover (média $\pm$ desvio, em ms, a partir do instante da falha; 10 execuções).}
+  \label{tab:failover}
+  \small
+  \begin{tabular}{|l|r|r|r|r|}
+    \hline
+    \textbf{Cenário} & \textbf{Detecção} & \textbf{Novo líder} & \textbf{Recuperado} & \textbf{1ª jogada ok} \\
+    \hline
+    \texttt{kill -9} no líder & 3.962 $\pm$ 22 & 3.963 $\pm$ 23 & 3.967 $\pm$ 23 & 4.307 (mediana) \\
+    \hline
+    líder travado (\texttt{quorum}) & 3.462 $\pm$ 17 & 4.473 $\pm$ 16 & 4.483 $\pm$ 15 & -- \\
+    \hline
+    \texttt{kill -9} na réplica do jogador & 2.955 $\pm$ 9 & -- & -- & 120 $\pm$ 6 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\textbf{Falhas.} Na queda do líder (Tabela~\ref{tab:failover}), quase todo o tempo é detecção:
+eleição e recuperação somam poucos milissegundos, porque o nó morto recusa a conexão na hora.
+A jogada em curso espera o \emph{backoff} até achar o novo líder (mediana de 4,3~s até a
+primeira jogada confirmada). Nenhuma das 84 jogadas confirmadas antes das quedas se perdeu e
+nenhuma ação falhou (62 repetições no total). Com o líder \emph{travado}, a eleição custa mais
+1~s, o prazo do \texttt{Election} enviado a ele; sem os prazos da Seção~\ref{sec:falhas}, ele
+nunca seria declarado morto. Ao destravar, o antigo líder viu a época maior e deixou a
+liderança em 8~ms. Na queda da réplica de um jogador, o navegador reconectou em outro nó em
+115~ms, sem eleição. O antigo líder que volta entrou como réplica em 1,2~s e não reassumiu a
+liderança em nenhuma execução. Em todos os cenários as cópias terminaram idênticas.
+
+\textbf{Perda de escrita.} Dois cenários comparam \texttt{async} e \texttt{quorum}. No
+primeiro, o líder perde a saída para as réplicas, confirma uma jogada e morre: em
+\texttt{async}, a jogada foi confirmada e perdida nas 10 execuções; em \texttt{quorum}, sem
+maioria o líder não a confirmou em nenhuma, e nada se perdeu. No segundo, o líder fica isolado
+por alguns segundos enquanto um cliente continua jogando nele: em \texttt{async}, o líder
+isolado confirmou 367 jogadas e todas sumiram quando a rede voltou; em \texttt{quorum}, não
+confirmou nenhuma. É a diferença entre ``o líder achou que gravou'' e ``a maioria gravou''.
+
+\begin{table}[ht]
+  \centering
+  \caption{Desempenho: 8 clientes em laço fechado enviando mutações (média de 3 execuções).}
+  \label{tab:bench}
+  \small
+  \begin{tabular}{|l|r|r|r|}
+    \hline
+    \textbf{Configuração} & \textbf{Vazão (ops/s)} & \textbf{p50 (ms)} & \textbf{p95 (ms)} \\
+    \hline
+    1 nó, sem replicação (linha de base) & 11.498 $\pm$ 205 & 0,66 & 0,92 \\
+    \hline
+    3 nós \texttt{async} & 1.636 $\pm$ 92 & 3,88 & 10,64 \\
+    \hline
+    3 nós \texttt{quorum} & 1.049 $\pm$ 11 & 7,35 & 10,47 \\
+    \hline
+    3 nós \texttt{all} & 881 $\pm$ 12 & 8,67 & 11,98 \\
+    \hline
+    3 nós \texttt{async}, +5~ms por sentido & 1.619 $\pm$ 22 & 0,82 & 18,21 \\
+    \hline
+    3 nós \texttt{quorum}, +5~ms por sentido & 87 $\pm$ 0 & 91,72 & 93,79 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\textbf{Desempenho.} Num primário-backup não há \emph{speedup}: só o líder escreve, e a
+distribuição compra disponibilidade; a Tabela~\ref{tab:bench} mede o preço. Sem atraso de
+rede, o \texttt{quorum} faz cerca de 11 vezes menos \emph{commits} por segundo que o nó único,
+pois cada \emph{commit} envia o estado inteiro e espera uma réplica, um de cada vez (seção
+crítica). O \texttt{async} é 56\% mais rápido que o \texttt{quorum}; o \texttt{all}, 16\% mais
+lento. Com RTT de 10~ms, o \texttt{quorum} cai para 87 \emph{commits}/s (o \texttt{all}, 85):
+uma ida e volta mais $\approx$1,5~ms por \emph{commit}, e a mediana de 92~ms é a fila de 8
+clientes. A garantia custa, portanto, uma ida e volta por jogada, imperceptível num jogo por
+turnos.
+
+\section{Desafios}
+
+Na Entrega~1, o navegador não falava gRPC sem proxy: usamos WebSocket na borda. Na Entrega~2,
+os desafios vieram dos testes com processos reais. A falta de prazos só aparece com um nó
+\emph{travado}; o \texttt{docker stop} da demonstração anterior recusa a conexão na hora e
+escondia o problema. Os logs revelaram uma corrida no Bully da Entrega~1: se o maior id
+anunciasse a vitória antes de a resposta OK dele chegar ao candidato menor, o anúncio se
+perdia e o menor repetia a eleição em laço (corrigido, com teste). E, no Windows, o
+\texttt{setTimeout} tem resolução de 15,6~ms: o atraso ``de 5~ms'' do proxy era de 15~ms, e
+foi preciso reescrever a espera e medir o atraso efetivo.
 
 \section{Divisão do trabalho}
 
-O Rian cuidou do motor e dos testes de regra. O Gustavo fez o contrato gRPC, o
-WebSocket, o encaminhamento ao líder e o cliente web. O Tusca escreveu o
-Lamport, o Bully e os dois mecanismos de exclusão mútua. O Grilo fez o
-heartbeat, a replicação, a reintegração e a parte de Docker. Os contratos
-combinados cedo e o orquestrador foram o que permitiu integrar sem muito atrito,
-e a validação final foi feita pelo grupo todo.
+Na Entrega~1, o Rian fez o motor do jogo; o Gustavo, o contrato gRPC, o WebSocket e o cliente
+web; o Lucas Marinho, o Lamport, o Bully e a exclusão mútua; e o Davi Godoi, o heartbeat, a replicação e o
+Docker. Na Entrega~2, o Davi Godoi implementou a tolerância a falhas, o controle de réplicas e os
+experimentos, mexendo em todos os módulos; o Rian, o Gustavo e o Lucas Marinho prepararam a
+apresentação. São 98 testes automatizados, um deles com três processos reais.
 
-\section{Conclusão}
+\section{Conclusão e trabalhos futuros}
 
-Para a primeira entrega, o sistema entrega três nós, RPC por gRPC e dois
-algoritmos de coordenação escritos à mão: Lamport e Bully. Dá para ver esses
-conceitos funcionando numa coisa concreta, com jogadores em servidores
-diferentes compartilhando a mesma partida de forma coordenada. A serialização
-no líder, o heartbeat e a replicação já deixam o terreno pronto para a segunda
-entrega. Ficaram de fora, conscientemente, consenso por quórum, persistência,
-autenticação e o tratamento de partição de rede.
+O sistema mantém os requisitos da Entrega~1 e agora tolera a queda ou o travamento de um dos
+três nós sem perder jogadas confirmadas: a falha é detectada em 3--4~s, a jogada em curso é
+repetida até o novo líder e aplicada uma vez só, e a época impede que um líder antigo estrague
+o estado. Os experimentos confirmam a teoria: replicação assíncrona perde escritas
+confirmadas, e o quórum evita isso ao custo de uma ida e volta por jogada. Trabalhos futuros:
+agrupar jogadas num mesmo \emph{commit} e enviar só a diferença do estado; persistir o estado
+em disco; \emph{timeout} adaptativo; e eleição por votos que prefira o nó mais atualizado,
+como no Raft \cite{ongaro2014}.
 
 \bibliographystyle{sbc}
 \bibliography{referencias}

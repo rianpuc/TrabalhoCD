@@ -1,152 +1,75 @@
-// Detecção de falha (heartbeat) + replicação de estado, feito à mão.
-// Ver docs/03-requisitos-distribuidos.md itens 5 e 6.
+// Controle de réplicas (Entrega 2): primário-backup com QUÓRUM de escrita,
+// época (term) + versão e recuperação do novo líder. Feito à mão.
+// Ver docs/03-requisitos-distribuidos.md item 6.
 //
-// Como na coordenação, aqui é só a lógica; o transporte entra por callback.
+// ---------------------------------------------------------------------------
+// Modelo
+// ---------------------------------------------------------------------------
+// Cluster de N nós; o líder (primário) é o único que grava. Cada estado gravado
+// tem uma POSIÇÃO (term, version):
+//   - term (época): número do mandato do líder que gravou. Cresce a cada
+//     eleição vencida (ver election.js);
+//   - version: contador de commits; cresce a cada mutação.
+// Duas cópias são comparadas pela posição, em ordem lexicográfica: primeiro a
+// época, depois a versão. Uma réplica NUNCA troca sua cópia por outra de
+// posição menor, e recusa qualquer estado de época menor que a que ela conhece
+// (isso barra um líder antigo que "volta dos mortos" — fencing).
+//
+// Escrita (commit) — modo `quorum`, o padrão:
+//   1. o líder calcula o novo estado SEM aplicá-lo ainda;
+//   2. manda ReplicateState(novo estado) para as réplicas vivas, em paralelo;
+//   3. espera confirmações até completar a MAIORIA do cluster (ele conta como
+//      1): com N=3, basta 1 réplica confirmar;
+//   4. com maioria -> o commit vale: o líder aplica, avisa os navegadores e
+//      responde ao jogador. Sem maioria (timeout) -> NO_QUORUM: o líder
+//      descarta o novo estado e o jogador recebe erro transitório (o retry,
+//      com o mesmo actionId, tenta de novo sem duplicar).
+//   Garantia: toda jogada confirmada ao jogador está em pelo menos
+//   maioria(N) nós. Como duas maiorias sempre têm um nó em comum, ela
+//   sobrevive à queda de até N - maioria(N) nós (1 de 3).
+//
+// Outros modos (para o experimento de desempenho, REPLICATION_MODE):
+//   - `async`: responde sem esperar ninguém (o comportamento da Entrega 1);
+//     mais rápido, mas a queda do líder logo após responder perde a jogada;
+//   - `all`: espera TODAS as réplicas; a mais forte, mas qualquer nó caído
+//     impede novas jogadas (perde disponibilidade).
+//
+// Recuperação (novo líder, antes de aceitar jogadas):
+//   o Bully elege o MAIOR id vivo, que não é necessariamente o mais
+//   atualizado. Por isso o novo líder pergunta a todos (FetchState) e adota a
+//   cópia de maior posição. Com respostas de uma maioria, essa cópia contém
+//   toda jogada já confirmada (interseção de maiorias). Depois ele grava o
+//   estado com a sua época nova, alinhando as réplicas.
+// ---------------------------------------------------------------------------
 
-const DEFAULT_HEARTBEAT_INTERVAL = 1000; // ms entre heartbeats enviados
-const DEFAULT_HEARTBEAT_TIMEOUT = 3000; // ms sem notícia do líder -> morto
+import { withTimeout, ErrorCode } from './retry.js';
 
-// FailureDetector — heartbeats periódicos + timeout.
-// A cada `interval`, manda Heartbeat a todos os peers. Qualquer contato bom
-// (Ack ou heartbeat recebido) atualiza o lastSeen do peer. Se o líder atual
-// ficar mais de `timeout` sem dar notícia, é dado como morto e dispara
-// onLeaderDown (que inicia a eleição). O alarme toca uma vez por líder e rearma
-// quando chega um novo. A detecção não é perfeita: um nó lento parece morto.
+// Compatibilidade: o detector morava neste arquivo na Entrega 1.
+export { FailureDetector, PeerStatus } from './failure-detector.js';
 
-export class FailureDetector {
-  /**
-   * @param {object}   opts
-   * @param {number}   opts.nodeId
-   * @param {number[]} opts.peerIds         ids dos outros nós.
-   * @param {object}   [opts.transport]     callback { sendHeartbeat }.
-   * @param {()=>number|null} opts.getLeaderId  id do líder atual.
-   * @param {()=>void} [opts.onLeaderDown]
-   * @param {(id:number)=>void} [opts.onPeerDown]
-   * @param {(id:number)=>void} [opts.onPeerUp]
-   * @param {LamportClock} [opts.clock]
-   * @param {object}   [opts.timeouts]      { interval, timeout } em ms.
-   * @param {()=>number} [opts.now]         relógio físico injetável (testes).
-   */
-  constructor({
-    nodeId,
-    peerIds = [],
-    transport = {},
-    getLeaderId = () => null,
-    onLeaderDown = () => {},
-    onPeerDown = () => {},
-    onPeerUp = () => {},
-    clock = null,
-    timeouts = {},
-    now = () => Date.now(),
-  }) {
-    this.nodeId = nodeId;
-    this.peerIds = [...peerIds];
-    this.transport = transport;
-    this.getLeaderId = getLeaderId;
-    this.onLeaderDown = onLeaderDown;
-    this.onPeerDown = onPeerDown;
-    this.onPeerUp = onPeerUp;
-    this.clock = clock;
-    this.now = now;
+export const ReplicationMode = Object.freeze({
+  ASYNC: 'async',
+  QUORUM: 'quorum',
+  ALL: 'all',
+});
 
-    this.interval = timeouts.interval ?? DEFAULT_HEARTBEAT_INTERVAL;
-    this.timeout = timeouts.timeout ?? DEFAULT_HEARTBEAT_TIMEOUT;
-
-    // Começa "visto agora" para dar ao cluster o tempo de um timeout no boot.
-    const t0 = this.now();
-    this.lastSeen = new Map(this.peerIds.map((id) => [id, t0]));
-    this.alive = new Set(this.peerIds);
-    this._alarmedLeader = null; // líder para o qual já disparamos onLeaderDown
-    this._timer = null;
-  }
-
-  start() {
-    if (this._timer) return;
-    this._timer = setInterval(() => {
-      this.beat().catch(() => {});
-    }, this.interval);
-  }
-
-  stop() {
-    clearInterval(this._timer);
-    this._timer = null;
-  }
-
-  isAlive(id) {
-    return this.alive.has(id);
-  }
-
-  /** Uma rodada: envia heartbeats a todos os peers e depois verifica timeouts. */
-  async beat() {
-    const leaderId = this.getLeaderId();
-    await Promise.all(
-      this.peerIds.map(async (id) => {
-        if (typeof this.transport.sendHeartbeat !== 'function') return;
-        const msg = {
-          nodeId: this.nodeId,
-          isLeader: leaderId === this.nodeId,
-          lamport: this.clock ? this.clock.tick() : 0,
-        };
-        try {
-          const ok = await this.transport.sendHeartbeat(id, msg);
-          if (ok) this._markSeen(id);
-        } catch {
-          // peer inalcançável: apenas não atualiza lastSeen.
-        }
-      }),
-    );
-    this.check();
-  }
-
-  /**
-   * Handler de Heartbeat recebido (chamado pela camada gRPC).
-   * @param {{nodeId:number, isLeader?:boolean, lamport?:number}} msg
-   * @returns {boolean} Ack.
-   */
-  onHeartbeat(msg = {}) {
-    if (this.clock && msg.lamport != null) this.clock.update(msg.lamport);
-    this._markSeen(Number(msg.nodeId));
-    return true;
-  }
-
-  /** Verifica timeouts; dispara callbacks de queda. */
-  check() {
-    const t = this.now();
-    for (const id of this.peerIds) {
-      const silentFor = t - (this.lastSeen.get(id) ?? 0);
-      if (silentFor > this.timeout && this.alive.has(id)) {
-        this.alive.delete(id);
-        this.onPeerDown(id);
-      }
-    }
-
-    const leaderId = this.getLeaderId();
-    if (leaderId == null || leaderId === this.nodeId) return;
-    if (!this.alive.has(leaderId) && this._alarmedLeader !== leaderId) {
-      this._alarmedLeader = leaderId;
-      this.onLeaderDown(leaderId);
-    }
-  }
-
-  _markSeen(id) {
-    if (!this.lastSeen.has(id)) return; // id desconhecido: ignora
-    this.lastSeen.set(id, this.now());
-    if (!this.alive.has(id)) {
-      this.alive.add(id);
-      this.onPeerUp(id);
-    }
-    // O líder voltou a responder: rearma o alarme para ele.
-    if (this._alarmedLeader === id) this._alarmedLeader = null;
-  }
+/** Tamanho da maioria de um cluster de `n` nós. */
+export function majority(n) {
+  return Math.floor(n / 2) + 1;
 }
 
-// StateReplicator — replicação primário-backup do GameState.
-// No líder: depois de cada mutação, replicate() carimba o estado com Lamport +
-// leaderId e chama ReplicateState em todas as réplicas. Nas réplicas:
-// onReplicateState() guarda a cópia mais recente e descarta estado com Lamport
-// menor que o último aplicado, pra nunca regredir. Se o líder cai, a réplica
-// promovida continua de latest(). Um nó que volta recebe o estado inteiro na
-// próxima replicação.
+/** Posição (term, version) de um estado; ausente conta como (0, 0). */
+export function positionOf(state) {
+  return { term: Number(state?.term) || 0, version: Number(state?.version) || 0 };
+}
+
+/** < 0 se a posição `a` é mais antiga que `b`; 0 se igual; > 0 se mais nova. */
+export function comparePositions(a, b) {
+  if (a.term !== b.term) return a.term - b.term;
+  return a.version - b.version;
+}
+
+const fmt = (p) => `(T=${p.term}, v=${p.version})`;
 
 export class StateReplicator {
   /**
@@ -154,12 +77,17 @@ export class StateReplicator {
    * @param {number}   opts.nodeId
    * @param {number[]} opts.peerIds
    * @param {object}   [opts.transport]
-   *   @param {(toId:number, state:object)=>Promise<boolean>} transport.sendReplicate
-   *          envia GameState ao nó `toId`; resolve `true` se recebeu Ack ok.
+   *   - sendReplicate(id, state) -> Promise<Ack|boolean>  envia ReplicateState.
+   *   - fetchState(id)           -> Promise<GameState>    pede a cópia do nó.
    * @param {LamportClock} [opts.clock]
-   * @param {(id:number)=>boolean} [opts.isAlive] filtra peers (ex.: detector.isAlive).
-   * @param {(state:object)=>void} [opts.onApply] chamado quando uma réplica aplica estado.
-   * @param {number}   [opts.timeout]       ms máx. esperando cada Ack.
+   * @param {(id:number)=>boolean} [opts.isAlive]  filtro do detector de falhas.
+   * @param {()=>number} [opts.getTerm]            época atual (da eleição).
+   * @param {(state:object, origin:string)=>void} [opts.onApply]
+   *        chamado quando uma cópia nova é adotada (replicação ou recuperação).
+   * @param {(term:number, fromId:number)=>void} [opts.onHigherTerm]
+   *        alguém respondeu com época maior: este líder está obsoleto.
+   * @param {number}   [opts.timeout=1000]  ms máx. por envio/consulta.
+   * @param {'async'|'quorum'|'all'} [opts.mode='quorum']
    */
   constructor({
     nodeId,
@@ -167,30 +95,200 @@ export class StateReplicator {
     transport = {},
     clock = null,
     isAlive = () => true,
+    getTerm = () => 0,
     onApply = () => {},
+    onHigherTerm = () => {},
     timeout = 1000,
+    mode = ReplicationMode.QUORUM,
   }) {
+    if (!Object.values(ReplicationMode).includes(mode)) {
+      throw new Error(`REPLICATION_MODE inválido: ${mode} (use async, quorum ou all)`);
+    }
     this.nodeId = nodeId;
     this.peerIds = [...peerIds];
     this.transport = transport;
     this.clock = clock;
     this.isAlive = isAlive;
+    this.getTerm = getTerm;
     this.onApply = onApply;
+    this.onHigherTerm = onHigherTerm;
     this.timeout = timeout;
+    this.mode = mode;
 
-    this._latest = null; // último GameState conhecido (primário ou backup)
-    this._behind = new Set(); // réplicas que não confirmaram o último estado
+    this._latest = null; //        última cópia confirmada/adotada
+    this._versionCounter = 0; //   nunca reusa uma versão, mesmo após NO_QUORUM
+    this._behind = new Set(); //   réplicas sem a última cópia
   }
 
-  /** A réplica `id` ficou sem o último estado (falhou/estava fora)? */
+  get clusterSize() {
+    return this.peerIds.length + 1;
+  }
+
+  /** Quantas confirmações de RÉPLICAS (além do próprio líder) um commit exige. */
+  requiredAcks() {
+    if (this.mode === ReplicationMode.ASYNC) return 0;
+    if (this.mode === ReplicationMode.ALL) return this.peerIds.length;
+    return majority(this.clusterSize) - 1;
+  }
+
+  /** Última cópia conhecida (usada pelo líder novo para retomar a partida). */
+  latest() {
+    return this._latest;
+  }
+
+  /** Posição (term, version) da última cópia. */
+  position() {
+    return positionOf(this._latest);
+  }
+
+  /** A réplica `id` ficou sem a última cópia (caiu, não confirmou, atrasou)? */
   isBehind(id) {
     return this._behind.has(id);
   }
 
+  /** LÍDER: uma réplica contou (via heartbeat) qual versão ela tem. */
+  noteReplicaVersion(id, version) {
+    if (!this._latest) return;
+    if ((Number(version) || 0) < this.position().version) this._behind.add(id);
+  }
+
+  // =========================================================================
+  // Lado do LÍDER
+  // =========================================================================
+
   /**
-   * LÍDER: reenvia o último estado a uma réplica que ficou para trás (ex.:
-   * nó que voltou após falha). Chamado quando ela volta a responder heartbeat.
-   * @returns {Promise<boolean>} `true` se a réplica confirmou.
+   * Grava `state` no cluster (commit). Ver o protocolo no topo do arquivo.
+   *
+   * @param {object} state  GameState (público + engineState).
+   * @param {object} [opts]
+   * @param {number} [opts.term]  época do líder (padrão: getTerm()).
+   * @returns {Promise<{ok:boolean, message:string, state:object, version:number,
+   *           acked:number[], failed:number[], needed:number, done:Promise}>}
+   */
+  async replicate(state, { term } = {}) {
+    const stamped = {
+      ...state,
+      term: term ?? this.getTerm(),
+      version: this._nextVersion(),
+      leaderId: String(this.nodeId),
+      lamport: this.clock ? this.clock.tick() : Number(state?.lamport) || 0,
+    };
+    const needed = this.requiredAcks();
+    const targets = this.peerIds.filter((id) => this.isAlive(id));
+    for (const id of this.peerIds) if (!targets.includes(id)) this._behind.add(id);
+
+    const acked = [];
+    const failed = [];
+    const base = { state: stamped, version: stamped.version, acked, failed, needed };
+
+    // Falha rápida: nem há réplicas vivas suficientes para a maioria. Nada é
+    // enviado, para nenhuma réplica guardar um estado que não vai valer.
+    if (targets.length < needed) {
+      return {
+        ...base,
+        ok: false,
+        message: `${ErrorCode.NO_QUORUM}: só ${targets.length + 1}/${this.clusterSize} nós vivos, precisa de ${needed + 1}`,
+        done: Promise.resolve({ acked, failed }),
+      };
+    }
+
+    const sends = targets.map((id) =>
+      this._sendWithTimeout(id, stamped).then((ok) => {
+        (ok ? acked : failed).push(id);
+        if (ok) this._behind.delete(id);
+        else this._behind.add(id);
+        return ok;
+      }),
+    );
+    const done = Promise.all(sends).then(() => ({ acked, failed }));
+
+    // Espera só até completar a maioria (não precisa esperar o mais lento).
+    const ok = await new Promise((resolve) => {
+      if (needed === 0) return resolve(true);
+      let acks = 0;
+      let settled = 0;
+      for (const p of sends) {
+        p.then((one) => {
+          settled += 1;
+          if (one) acks += 1;
+          if (acks >= needed) resolve(true);
+          else if (settled === sends.length) resolve(false);
+        });
+      }
+    });
+
+    if (!ok) {
+      return {
+        ...base,
+        acked: [...acked],
+        failed: [...failed],
+        ok: false,
+        message: `${ErrorCode.NO_QUORUM}: ${acked.length + 1}/${needed + 1} confirmações (falharam: ${failed.join(',') || '-'})`,
+        done,
+      };
+    }
+    this._latest = stamped;
+    return { ...base, acked: [...acked], failed: [...failed], ok: true, message: `v=${stamped.version}`, done };
+  }
+
+  /**
+   * LÍDER recém-eleito: consulta todos os nós e adota a cópia mais nova.
+   * @returns {Promise<{ok:boolean, stale?:boolean, responders:number, needed:number,
+   *           adopted:boolean, from:number, position:{term,version}, behind:number[]}>}
+   */
+  async recover() {
+    const term = this.getTerm();
+    const fetch = this.transport.fetchState;
+    // Só pergunta a quem o detector não deu como morto: um nó travado custaria
+    // o prazo inteiro. A garantia vem de ouvir uma MAIORIA, não todos.
+    const replies = (
+      await Promise.all(
+        this.peerIds.filter((id) => this.isAlive(id)).map((id) =>
+          typeof fetch === 'function'
+            ? withTimeout(Promise.resolve().then(() => fetch(id)), this.timeout, { fallback: null }).then((s) =>
+                s ? { id, s } : null,
+              )
+            : null,
+        ),
+      )
+    ).filter(Boolean);
+
+    const responders = replies.length + 1;
+    const needed = this.mode === ReplicationMode.ASYNC ? 1 : majority(this.clusterSize);
+
+    // Alguém tem estado gravado numa época MAIOR que a minha: há um líder
+    // mais novo que eu. Desisto da liderança.
+    const newer = replies.find((r) => positionOf(r.s).term > term);
+    if (newer) {
+      this.onHigherTerm(positionOf(newer.s).term, newer.id);
+      return { ok: false, stale: true, responders, needed, adopted: false, from: newer.id, position: positionOf(newer.s), behind: [] };
+    }
+
+    let best = { id: this.nodeId, s: this._latest, pos: this.position() };
+    for (const r of replies) {
+      const pos = positionOf(r.s);
+      if (r.s?.engineState && comparePositions(pos, best.pos) > 0) best = { id: r.id, s: r.s, pos };
+    }
+    const adopted = best.id !== this.nodeId;
+    if (adopted) {
+      this._latest = best.s;
+      this.onApply(best.s, 'recover');
+    }
+    this._versionCounter = Math.max(this._versionCounter, best.pos.version);
+
+    const behind = [];
+    for (const r of replies) {
+      if (comparePositions(positionOf(r.s), best.pos) < 0) {
+        this._behind.add(r.id);
+        behind.push(r.id);
+      }
+    }
+    return { ok: responders >= needed, responders, needed, adopted, from: best.id, position: best.pos, behind };
+  }
+
+  /**
+   * LÍDER: reenvia a última cópia a uma réplica que ficou para trás (ex.: nó
+   * que voltou). Chamado quando ela volta a responder heartbeat.
    */
   async syncPeer(id) {
     if (!this._latest) return false;
@@ -199,66 +297,61 @@ export class StateReplicator {
     return ok;
   }
 
-  /** Último estado conhecido (usado pelo novo líder para retomar a partida). */
-  latest() {
-    return this._latest;
-  }
+  // =========================================================================
+  // Lado da RÉPLICA
+  // =========================================================================
 
   /**
-   * LÍDER: replica `state` para as réplicas vivas.
-   * @returns {Promise<{acked:number[], failed:number[], state:object}>}
-   */
-  async replicate(state) {
-    const stamped = {
-      ...state,
-      lamport: this.clock ? this.clock.tick() : (state.lamport ?? 0),
-      leaderId: String(this.nodeId),
-    };
-    this._latest = stamped;
-
-    const targets = this.peerIds.filter((id) => this.isAlive(id));
-    const acked = [];
-    const failed = [];
-    // Quem está morto fica "para trás" até ser ressincronizado.
-    for (const id of this.peerIds) if (!targets.includes(id)) this._behind.add(id);
-    await Promise.all(
-      targets.map(async (id) => {
-        const ok = await this._sendWithTimeout(id, stamped);
-        (ok ? acked : failed).push(id);
-        if (ok) this._behind.delete(id);
-        else this._behind.add(id);
-      }),
-    );
-    return { acked, failed, state: stamped };
-  }
-
-  /**
-   * RÉPLICA: handler de ReplicateState recebido (chamado pela camada gRPC).
-   * @returns {{ok:boolean, message:string}} Ack.
+   * Handler de ReplicateState recebido (chamado pela camada gRPC).
+   * Aceita só se a posição for maior que a da cópia atual e a época não for
+   * menor que a conhecida.
+   * @returns {{ok:boolean, message:string, term:number}} Ack.
    */
   onReplicateState(state = {}) {
-    const incoming = Number(state.lamport) || 0;
-    if (this.clock) this.clock.update(incoming);
-
-    const current = this._latest ? Number(this._latest.lamport) || 0 : -1;
-    if (incoming < current) {
-      return { ok: false, message: `estado obsoleto (${incoming} < ${current})` };
+    const incoming = positionOf(state);
+    const myTerm = this.getTerm();
+    if (incoming.term < myTerm) {
+      return { ok: false, message: `${ErrorCode.STALE_TERM}: estado da época ${incoming.term}, já estou na ${myTerm}`, term: myTerm };
+    }
+    const cmp = comparePositions(incoming, this.position());
+    if (cmp < 0) {
+      return { ok: false, message: `estado obsoleto ${fmt(incoming)} < ${fmt(this.position())}`, term: myTerm };
+    }
+    if (cmp === 0 && this._latest) {
+      return { ok: true, message: `duplicado ${fmt(incoming)}`, term: myTerm };
     }
     this._latest = state;
-    this.onApply(state);
-    return { ok: true, message: 'replicado' };
+    this.onApply(state, 'replicate');
+    return { ok: true, message: `replicado ${fmt(incoming)}`, term: myTerm };
   }
 
+  /** Handler de FetchState: devolve a cópia local (ou uma vazia). */
+  serveFetchState() {
+    return this._latest ?? { term: 0, version: 0, engineState: '' };
+  }
+
+  // =========================================================================
+  // internos
+  // =========================================================================
+
+  _nextVersion() {
+    this._versionCounter = Math.max(this._versionCounter, this.position().version) + 1;
+    return this._versionCounter;
+  }
+
+  /** Envia com prazo; `true` se a réplica confirmou. Nunca rejeita. */
   async _sendWithTimeout(id, state) {
     if (typeof this.transport.sendReplicate !== 'function') return false;
-    return new Promise((resolve) => {
-      const t = setTimeout(() => resolve(false), this.timeout);
-      Promise.resolve()
-        .then(() => this.transport.sendReplicate(id, state))
-        .then(
-          (ok) => { clearTimeout(t); resolve(Boolean(ok)); },
-          () => { clearTimeout(t); resolve(false); },
-        );
-    });
+    const res = await withTimeout(
+      Promise.resolve().then(() => this.transport.sendReplicate(id, state)),
+      this.timeout,
+      { fallback: false },
+    );
+    if (res && typeof res === 'object') {
+      const theirTerm = Number(res.term) || 0;
+      if (theirTerm > (Number(state.term) || 0)) this.onHigherTerm(theirTerm, id);
+      return Boolean(res.ok);
+    }
+    return Boolean(res);
   }
 }

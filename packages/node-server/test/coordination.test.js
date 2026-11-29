@@ -139,6 +139,95 @@ test('bully: onCoordinator registra líder e dispara callback', () => {
   assert.deepEqual(mudancas, [3]);
 });
 
+// ---- Entrega 2: época (term) -------------------------------------------
+
+test('bully/época: cada eleição vencida inaugura uma época nova e a anuncia', async () => {
+  const anuncios = [];
+  const el = new BullyElection({
+    nodeId: 3,
+    peerIds: [1, 2],
+    transport: { sendCoordinator: async (id, term) => anuncios.push([id, term]) },
+  });
+  el.observeTerm(4); // já tinha visto a época 4
+  await el.startElection();
+  assert.equal(el.term, 5);
+  assert.deepEqual(anuncios.sort(), [
+    [1, 5],
+    [2, 5],
+  ]);
+  // Re-eleição pedida por um nó menor, já sendo líder: não troca de época.
+  await el.startElection();
+  assert.equal(el.term, 5);
+});
+
+test('bully/época: Coordinator de época antiga é recusado', () => {
+  const el = new BullyElection({ nodeId: 1, peerIds: [2, 3] });
+  assert.equal(el.onCoordinator(2, 7), true);
+  assert.equal(el.onCoordinator(3, 6), false, 'líder antigo que voltou não reassume');
+  assert.equal(el.leaderId, 2);
+  assert.equal(el.term, 7);
+});
+
+test('bully/época: mesma época com dois líderes -> vale o maior id', () => {
+  const el = new BullyElection({ nodeId: 1, peerIds: [2, 3] });
+  el.onCoordinator(2, 3);
+  assert.equal(el.onCoordinator(3, 3), true);
+  assert.equal(el.onCoordinator(2, 3), false);
+  assert.equal(el.leaderId, 3);
+});
+
+test('bully/época: líder que vê época maior deixa de ser líder (fencing)', async () => {
+  const mudancas = [];
+  const el = new BullyElection({
+    nodeId: 3,
+    peerIds: [1, 2],
+    transport: { sendCoordinator: async () => {} },
+    onLeaderChange: (id, term) => mudancas.push([id, term]),
+  });
+  await el.startElection();
+  assert.ok(el.isLeader());
+  assert.equal(el.observeTerm(9), true);
+  assert.ok(!el.isLeader());
+  assert.equal(el.leaderId, null);
+  assert.deepEqual(mudancas, [
+    [3, 1],
+    [null, 9],
+  ]);
+});
+
+test('bully: anúncio que chega ANTES da resposta OK não se perde (corrida da Entrega 1)', async () => {
+  let el;
+  el = new BullyElection({
+    nodeId: 1,
+    peerIds: [2, 3],
+    transport: {
+      // O 3 vence e anuncia antes de a resposta OK dele chegar aqui.
+      sendElection: async (id) => {
+        if (id === 3) el.onCoordinator(3, 1);
+        return true;
+      },
+      sendCoordinator: async () => {},
+    },
+    timeouts: { election: 50, coordinator: 5000 },
+  });
+  const t0 = Date.now();
+  const leader = await el.startElection();
+  assert.equal(leader, 3);
+  assert.ok(Date.now() - t0 < 1000, 'não esperou o timeout do Coordinator');
+});
+
+test('bully: peer travado no anúncio não deixa a eleição pendurada', async () => {
+  const el = new BullyElection({
+    nodeId: 3,
+    peerIds: [1, 2],
+    transport: { sendCoordinator: (id) => (id === 1 ? new Promise(() => {}) : Promise.resolve()) },
+    timeouts: { announce: 30 },
+  });
+  const leader = await el.startElection();
+  assert.equal(leader, 3);
+  assert.equal(el.isElecting(), false);
+});
+
 // =========================================================================
 // Exclusão mútua (1) — serialização no líder
 // =========================================================================
